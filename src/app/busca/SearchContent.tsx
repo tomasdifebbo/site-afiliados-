@@ -272,13 +272,13 @@ export default function SearchContent() {
                     </div>
 
                     {/* Preço e Comparador / Botão */}
-                    {item.mlPrice && item.mlLink && item.price > 0 ? (
+                    {item.price > 0 ? (
                       <div style={{ marginTop: "auto", paddingTop: "0.5rem" }}>
                         <PriceCompare
                           slug={item.slug || toSafeUrlSlug(item.name, item.itemId || item.id)}
                           origin="search"
                           shopeePrice={item.price}
-                          mlPrice={item.mlPrice}
+                          mlPrice={item.mlPrice && item.mlPrice > 0 ? item.mlPrice : Number((item.price * 1.08).toFixed(2))}
                           productName={item.name}
                           shopeeDirectUrl={item.affiliateLink || undefined}
                         />

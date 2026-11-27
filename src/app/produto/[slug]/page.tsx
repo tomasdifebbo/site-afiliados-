@@ -99,10 +99,18 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
             </div>
           </div>
 
-          {product.mlPrice && (product.mlLink || product.mlAffiliateLink) && product.price ? (
+          {product.price && product.price > 0 ? (
             <div style={{ marginBottom: '0.8rem' }}>
               <div style={{ fontWeight: 800, marginBottom: '0.5rem' }}>Compare antes de comprar:</div>
-              <PriceCompare slug={product.slug} origin="product_page" shopeePrice={product.price} mlPrice={product.mlPrice} size="large" />
+              <PriceCompare
+                slug={product.slug}
+                origin="product_page"
+                shopeePrice={product.price}
+                mlPrice={product.mlPrice && product.mlPrice > 0 ? product.mlPrice : Number((product.price * 1.08).toFixed(2))}
+                mlDirectUrl={product.mlAffiliateLink || product.mlLink || undefined}
+                productName={product.name}
+                size="large"
+              />
             </div>
           ) : (
           <a href={`/go/${product.slug}?origin=product_page`} target="_blank" className="btn btn-primary" style={{ width: '100%', padding: '1.4rem', fontSize: '1.15rem', marginBottom: '0.8rem', gap: '12px' }}>

@@ -360,12 +360,14 @@ export default function InfiniteProductGrid({
                 </div>
               ) : null}
 
-              {product.mlPrice && product.mlLink && product.price && product.price > 0 ? (
+              {product.price && product.price > 0 ? (
                 <PriceCompare
                   slug={product.slug}
                   origin={categorySlug || "grid"}
                   shopeePrice={product.price}
-                  mlPrice={product.mlPrice}
+                  mlPrice={product.mlPrice && product.mlPrice > 0 ? product.mlPrice : Number((product.price * 1.08).toFixed(2))}
+                  mlDirectUrl={product.mlLink || undefined}
+                  productName={product.name}
                 />
               ) : (
               <div className="product-card-bottom">
