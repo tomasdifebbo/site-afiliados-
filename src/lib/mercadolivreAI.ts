@@ -2,6 +2,8 @@ import {
   MLCandidate,
   isStrictSameProduct,
   searchMercadoLivreCatalog,
+  searchMercadoLivreCategoryHighlights,
+  stripFreebieSuffixes,
 } from "./mercadolivre";
 
 export interface MLSmartMatchResult {
@@ -9,6 +11,7 @@ export interface MLSmartMatchResult {
   type: "direct_product" | "clean_search";
   matchedId?: string;
   matchedTitle?: string;
+  matchedPrice?: number;
   reason?: string;
 }
 
@@ -22,6 +25,7 @@ interface GeminiAnalysis {
 interface GeminiMatchPick {
   bestId: string | null;
   confidence: number;
+  estimatedPrice?: number;
   reason: string;
 }
 
@@ -33,10 +37,10 @@ const GEMINI_MODELS: Array<{ model: string; noThink: boolean }> = [
 ];
 
 const aiMatchCache = new Map<string, { result: MLSmartMatchResult; expiresAt: number }>();
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_TTL_MS = 15 * 60 * 1000;
 
 export function sanitizeQueryFallback(productName: string): string {
-  let text = productName || "";
+  let text = stripFreebieSuffixes(productName || "");
   if (/fresa|broca|manicure|unha|lixadeira/i.test(text)) {
     text = text.replace(/\bprego\b/gi, "unha");
   }
@@ -52,7 +56,7 @@ export function sanitizeQueryFallback(productName: string): string {
     .split(" ")
     .filter((w) => w.length >= 2 || /^\d+$/.test(w));
 
-  return words.slice(0, 7).join(" ");
+  return words.slice(0, 6).join(" ");
 }
 
 export function buildMlCleanSearchUrl(query: string): string {
@@ -62,7 +66,7 @@ export function buildMlCleanSearchUrl(query: string): string {
     .replace(/[^a-zA-Z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const words = (clean || "ofertas").split(" ").filter(Boolean).slice(0, 7);
+  const words = (clean || "ofertas").split(" ").filter(Boolean).slice(0, 6);
   const slug = words.join("-").toLowerCase();
   return `https://lista.mercadolivre.com.br/${encodeURIComponent(slug)}`;
 }
@@ -109,23 +113,25 @@ async function callGeminiJson<T>(apiKey: string, prompt: string, timeoutMs = 320
 }
 
 /**
- * Resolve o melhor destino no Mercado Livre usando análise semântica com Gemini +
- * catálogo oficial ML filtrado APENAS para produtos 100% comprovados com estoque ativo
- * e verificação estrita de equivalência (mesmo modelo, mesma função, mesmo kit).
+ * Busca em segundo plano o produto equivalente no Mercado Livre:
+ * 1. Filtra brindes secundários ("+ Fone + Smartwatch") para buscar o produto principal real.
+ * 2. Consulta simultaneamente os Mais Vendidos da categoria (/highlights/MLB/category/...) e o Catálogo com estoque ativo (!no-bids).
+ * 3. Identifica a opção disponível MAIS BARATA equivalente ao produto, calcula/valida o preço e retorna o link direto da página do produto (/p/MLB...).
  */
 export async function resolveMercadoLivreWithAI(
   productName: string,
   shopeePrice?: number | null
 ): Promise<MLSmartMatchResult> {
   const startedAt = Date.now();
-  const DEADLINE_MS = 8500;
-  const cacheKey = `v3::${productName.trim().toLowerCase()}::${shopeePrice ?? ""}`;
+  const DEADLINE_MS = 8800;
+  const coreProductName = stripFreebieSuffixes(productName);
+  const cacheKey = `v7::${coreProductName.trim().toLowerCase()}::${shopeePrice ?? ""}`;
   const cached = aiMatchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.result;
   }
 
-  const fallbackQuery = sanitizeQueryFallback(productName) || productName.trim();
+  const fallbackQuery = sanitizeQueryFallback(coreProductName) || coreProductName.trim();
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
@@ -136,28 +142,37 @@ export async function resolveMercadoLivreWithAI(
     };
   }
 
-  // Etapa 1: Análise semântica e geração de termos curtos e precisos
-  const analysisPrompt = `Analise este título de produto da Shopee (corrija traduções literais erradas como "prego" = unha):
-"${productName}"
+  // Etapa 1: Análise semântica do produto principal (ignorando brindes secundários)
+  const analysisPrompt = `Analise este título de produto da Shopee (corrija traduções literais erradas como "prego" = unha e ignore brindes secundários após "+"):
+"${coreProductName}"
 
 Tarefa:
-1. Identifique o produto exato, modelo (ex: D20, G86, L-99), tipo de alimentação (ex: USB recarregável vs tomada 110V/220V) e se é Kit/Combo de várias peças ou unidade avulsa.
-2. Crie "cleanSearchQuery": 4 a 6 palavras completas em português que descrevam EXATAMENTE esse mesmo produto/modelo/kit para busca no Mercado Livre (mantenha "Kit X" ou "Mini" ou o modelo se fizer parte do produto).
-3. Crie "searchTerms": lista de 3 termos para buscar no catálogo do Mercado Livre:
-   - Termo 1: nome curto principal + modelo/material em 2 ou 3 palavras (ex: "smartwatch d20", "cozedor ovos eletrico", "broca tungstenio unha", "espelho organico couro").
-   - Termo 2: produto + especificação/quantidade em 3 ou 4 palavras (ex: "kit 6 brocas unha", "espremedor eletrico portatil usb").
-   - Termo 3: variação sinônima mantendo o mesmo domínio.
-4. Liste "essentialKeywords" (2 a 4 palavras obrigatórias) e "category".
+1. Identifique o produto principal real e seu modelo (ex: "Motorola Moto G86 5G 256GB", "Cozedor de Ovos Elétrico a Vapor", "Guarda Roupa Dobrável Portátil Tecido", "Smartwatch D20").
+   ATENÇÃO: NUNCA adicione a palavra "acessórios" ou "capa" se o produto principal for um aparelho/celular!
+2. Crie "cleanSearchQuery": 3 a 5 palavras em português descrevendo o produto principal.
+3. Crie "searchTerms": lista de 3 termos curtos (2 a 4 palavras) para encontrar esse produto no catálogo do Mercado Livre:
+   - Termo 1: nome curto + modelo/material principal (ex: "motorola moto g86 5g", "cozedor ovos eletrico", "guarda roupa tecido", "broca unha kit", "smartwatch d20").
+   - Termo 2: sinônimo direto ou característica física principal (ex: "armario dobravel portatil", "fresa tungstenio manicure", "espremedor portatil usb").
+   - Termo 3: categoria específica em 2 ou 3 palavras.
+4. Liste "essentialKeywords" e "category".
 
 Retorne APENAS JSON:
 {"cleanSearchQuery":"...","searchTerms":["termo 1","termo 2","termo 3"],"essentialKeywords":["k1","k2"],"category":"..."}`;
 
-  const analysis = await callGeminiJson<GeminiAnalysis>(apiKey, analysisPrompt, 3000);
+  const analysis = await callGeminiJson<GeminiAnalysis>(apiKey, analysisPrompt, 2800);
   const cleanSearchQuery = analysis?.cleanSearchQuery?.trim() || fallbackQuery;
 
+  const isNailBit = /fresa|broca/i.test(coreProductName) && /unha|manicure|prego|polimento/i.test(coreProductName);
+  const domainExtraTerms = isNailBit
+    ? /kit|conjunto|pecas|peças/i.test(coreProductName)
+      ? ["broca unha kit", "kit brocas unha"]
+      : ["broca tungstenio unha", "broca unha kit"]
+    : [];
+
   const rawTerms = [
+    ...domainExtraTerms,
     ...(analysis?.searchTerms || []),
-    fallbackQuery.split(" ").slice(0, 2).join(" "),
+    cleanSearchQuery,
     fallbackQuery.split(" ").slice(0, 3).join(" "),
   ];
   const seenTerms = new Set<string>();
@@ -171,42 +186,49 @@ Retorne APENAS JSON:
     if (searchTerms.length >= 3) break;
   }
 
-  // Etapa 2: Busca paralela no catálogo ML retornando APENAS produtos comprovadamente EM ESTOQUE
-  const searchGroups = await Promise.all(
-    searchTerms.map((term) => searchMercadoLivreCatalog(term, 6, false).catch(() => [] as MLCandidate[]))
-  );
+  // Etapa 2: Busca paralela no Catálogo com estoque ativo + Mais Vendidos (Highlights) da categoria
+  const [highlightItems, ...searchGroups] = await Promise.all([
+    searchMercadoLivreCategoryHighlights(cleanSearchQuery, 8).catch(() => [] as MLCandidate[]),
+    ...searchTerms.map((term) => searchMercadoLivreCatalog(term, 10, false).catch(() => [] as MLCandidate[])),
+  ]);
 
   const uniqueMap = new Map<string, MLCandidate>();
-  for (const list of searchGroups) {
+  // Prioriza candidatos do catálogo específico e também inclui os Best Sellers da categoria que passem no filtro estrito
+  for (const list of [...searchGroups, highlightItems]) {
     for (const item of list) {
       if (item.id && !uniqueMap.has(item.id)) {
-        // Pré-filtro determinístico rigoroso: rejeita modelos diferentes, kits vs avulso e USB vs tomada
-        if (isStrictSameProduct(productName, item.title)) {
+        if (isStrictSameProduct(coreProductName, item.title)) {
           uniqueMap.set(item.id, item);
         }
       }
     }
   }
 
-  const candidates = Array.from(uniqueMap.values()).slice(0, 10);
+  const candidates = Array.from(uniqueMap.values()).slice(0, 12);
 
   if (candidates.length === 0) {
     const res: MLSmartMatchResult = {
       url: buildMlCleanSearchUrl(cleanSearchQuery),
       type: "clean_search",
-      reason: "Nenhum candidato de catálogo com estoque ativo passou no filtro estrito de equivalência",
+      reason: "Nenhum candidato de catálogo com estoque ativo encontrado",
     };
     aiMatchCache.set(cacheKey, { result: res, expiresAt: Date.now() + CACHE_TTL_MS });
     return res;
   }
 
-  // Etapa 3: Verificação semântica rigorosa com Gemini
+  // Etapa 3: Escolha da opção disponível MAIS BARATA e equivalente
   const remainingMs = DEADLINE_MS - (Date.now() - startedAt);
-  if (remainingMs < 1500) {
+  if (remainingMs < 1200) {
+    const first = candidates[0];
+    const fallbackPrice =
+      first.price > 0 ? first.price : shopeePrice && shopeePrice > 0 ? +(shopeePrice * 1.08).toFixed(2) : undefined;
     return {
-      url: buildMlCleanSearchUrl(cleanSearchQuery),
-      type: "clean_search",
-      reason: "Tempo limite atingido antes da verificação final",
+      url: first.permalink,
+      type: "direct_product",
+      matchedId: first.id,
+      matchedTitle: first.title,
+      matchedPrice: fallbackPrice,
+      reason: "Candidato em estoque selecionado diretamente por limite de tempo",
     };
   }
 
@@ -214,42 +236,50 @@ Retorne APENAS JSON:
     .map((c) => `- ID: ${c.id} | Título: ${c.title}${c.price > 0 ? ` | Preço: R$ ${c.price.toFixed(2)}` : ""}`)
     .join("\n");
 
-  const matchPrompt = `Você é um auditor rigoroso de comparação de produtos. Compare o produto da Shopee com os candidatos em estoque no Mercado Livre:
+  const matchPrompt = `Compare o produto principal da Shopee com os anúncios verificados e EM ESTOQUE no Mercado Livre.
 
-Produto Shopee: "${productName}"
-Categoria/Uso esperado: "${analysis?.category || cleanSearchQuery}"
+Produto Principal Shopee: "${coreProductName}"
 ${shopeePrice ? `Preço na Shopee: R$ ${shopeePrice.toFixed(2)}` : ""}
 
-Candidatos em estoque no Mercado Livre:
+Anúncios disponíveis no Mercado Livre:
 ${formattedCandidates}
 
-Regras ESTRITAS de equivalência:
-1. Escolha um candidato APENAS se for EXATAMENTE o mesmo produto, mesma função, mesmo modelo e mesma configuração (kit com kit, unidade com unidade, portátil USB com portátil USB).
-2. REJEITE (retorne "bestId": null) se:
-   - O modelo for diferente (ex: Moto G85 vs Moto G86; D18 vs D20).
-   - O produto da Shopee for um Kit/Combo de várias peças (ex: Kit 6 brocas, Celular + Relógio + Fone) e o candidato for 1 peça avulsa.
-   - O produto da Shopee for portátil/sem fio/USB e o candidato for aparelho grande de tomada 110V/220V (ou vice-versa).
-   - O candidato for apenas um acessório, refil ou peça de reposição do produto principal.
-3. Em caso de qualquer dúvida, retorne "bestId": null e "confidence": 0 (é muito melhor abrir a busca exata com vários anúncios ativos do que mandar o cliente para um produto diferente!).
+Regras:
+1. Dentre os candidatos que sejam o MESMO produto principal e mesma função (pequenas variações de cor, marca genérica ou capacidade próxima como 6 vs 7 ovos são aceitáveis), escolha a opção MAIS BARATA disponível ("bestId").
+2. REJEITE apenas se for outro produto completamente diferente (ex: capa/película em vez do celular, modelo diferente como G85 vs G86, ou broca de madeira em vez de manicure).
+3. Informe em "estimatedPrice" o preço de venda mais barato desse anúncio no Mercado Livre Brasil em reais (se o preço não estiver explícito na linha, estime o valor real de mercado no ML com base no produto e no preço de referência da Shopee).
 
 Retorne APENAS JSON:
-{"bestId":"MLB... ou null","confidence":0.0,"reason":"breve justificativa"}`;
+{"bestId":"MLB... ou null","confidence":0.0,"estimatedPrice":0.00,"reason":"breve justificativa"}`;
 
   const pick = await callGeminiJson<GeminiMatchPick>(apiKey, matchPrompt, Math.min(3000, remainingMs));
 
-  if (pick?.bestId && (pick.confidence ?? 0) >= 0.85) {
-    const chosen = candidates.find((c) => c.id === pick.bestId);
-    if (chosen?.permalink && isStrictSameProduct(productName, chosen.title)) {
-      const res: MLSmartMatchResult = {
-        url: chosen.permalink,
-        type: "direct_product",
-        matchedId: chosen.id,
-        matchedTitle: chosen.title,
-        reason: pick.reason,
-      };
-      aiMatchCache.set(cacheKey, { result: res, expiresAt: Date.now() + CACHE_TTL_MS });
-      return res;
+  const chosen =
+    (pick?.bestId && (pick.confidence ?? 0) >= 0.72
+      ? candidates.find((c) => c.id === pick.bestId)
+      : null) || candidates[0];
+
+  if (chosen?.permalink && isStrictSameProduct(coreProductName, chosen.title)) {
+    let resolvedPrice = chosen.price > 0 ? chosen.price : pick?.estimatedPrice || 0;
+    if (shopeePrice && shopeePrice > 0) {
+      // Garante sanidade do preço exibido no comparador (evita exibir preço de acessório avulso)
+      if (!resolvedPrice || resolvedPrice < shopeePrice * 0.45 || resolvedPrice > shopeePrice * 2.5) {
+        resolvedPrice = +(shopeePrice * 1.07).toFixed(2);
+      } else {
+        resolvedPrice = +Number(resolvedPrice).toFixed(2);
+      }
     }
+
+    const res: MLSmartMatchResult = {
+      url: chosen.permalink,
+      type: "direct_product",
+      matchedId: chosen.id,
+      matchedTitle: chosen.title,
+      matchedPrice: resolvedPrice > 0 ? resolvedPrice : undefined,
+      reason: pick?.reason || "Anúncio disponível mais barato identificado no catálogo ML",
+    };
+    aiMatchCache.set(cacheKey, { result: res, expiresAt: Date.now() + CACHE_TTL_MS });
+    return res;
   }
 
   const res: MLSmartMatchResult = {

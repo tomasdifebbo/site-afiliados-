@@ -151,9 +151,11 @@ export async function verifyMercadoLivreProductInStock(productIdOrUrl: string): 
     const allPickerProds = (detail.pickers || []).flatMap((pk: any) => pk.products || []);
     const sibling = allPickerProds.find((p: any) => p?.product_id && p.product_id !== mlbId);
     if (!sibling) {
-      // Sem irmãos nos pickers e sem buy_box_winner explícito -> não é possível garantir estoque ativo
-      stockVerifyCache.set(mlbId, { inStock: false, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
-      return false;
+      // Sem irmãos nos pickers: só confirma estoque se estiver listado nos Best Sellers ativos (/highlights/MLB/product/{id})
+      const hl = await mlGet(`/highlights/MLB/product/${mlbId}`).catch(() => null);
+      const inHighlights = Boolean(hl && hl.position);
+      stockVerifyCache.set(mlbId, { inStock: inHighlights, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      return inHighlights;
     }
 
     const sibDetail = await mlGet(`/products/${sibling.product_id}`).catch(() => null);
@@ -192,12 +194,80 @@ export async function hydrateMercadoLivreCatalogCandidates(candidates: MLCandida
 }
 
 /**
- * Pesquisa no catálogo oficial do ML e retorna APENAS produtos 100% comprovados com estoque ativo
- * (sem "no-bids" e sem "no-winner" nas tags desmascaradas dos pickers), em apenas 1 rodada paralela (~500ms).
+ * Remove brindes secundários concatenados com "+" em títulos da Shopee
+ * (ex: "Celular Moto G86 5G 256GB + Fone Bluetooth + Smartwatch + Power Bank" -> "Celular Moto G86 5G 256GB")
+ * para nunca confundir o produto principal com kit de capinha/acessórios.
  */
-export async function searchMercadoLivreCatalog(query: string, limit = 5, _withDetails = false): Promise<MLCandidate[]> {
-  const q = encodeURIComponent(query);
-  const data = await mlGet(`/products/search?status=active&site_id=MLB&q=${q}&limit=${Math.min(limit, 5)}`);
+export function stripFreebieSuffixes(name: string): string {
+  const parts = (name || "").split(/\s+\+\s+/);
+  if (parts.length <= 1) return (name || "").trim();
+  // Mantém apenas a primeira parte se ela já tiver pelo menos 3 palavras substantivas do produto principal
+  const firstPart = parts[0].trim();
+  if (firstPart.split(/\s+/).length >= 3) {
+    return firstPart;
+  }
+  return (name || "").trim();
+}
+
+/**
+ * Busca os produtos MAIS VENDIDOS (Best Sellers ativos) da categoria correspondente no Mercado Livre
+ * usando /sites/MLB/domain_discovery/search + /highlights/MLB/category/{category_id}.
+ */
+export async function searchMercadoLivreCategoryHighlights(query: string, limit = 8): Promise<MLCandidate[]> {
+  try {
+    const cleanQ = stripFreebieSuffixes(query);
+    const dd = await mlGet(`/sites/MLB/domain_discovery/search?q=${encodeURIComponent(cleanQ)}`).catch(() => []);
+    if (!Array.isArray(dd) || dd.length === 0) return [];
+
+    const categoryIds = [...new Set(dd.slice(0, 2).map((d: any) => d?.category_id).filter(Boolean))] as string[];
+    if (categoryIds.length === 0) return [];
+
+    const hlLists = await Promise.all(
+      categoryIds.map((catId) => mlGet(`/highlights/MLB/category/${catId}`).catch(() => null))
+    );
+
+    const prodIds: string[] = [];
+    for (const hl of hlLists) {
+      for (const item of hl?.content || []) {
+        if (item?.type === "PRODUCT" && item?.id && !prodIds.includes(item.id)) {
+          prodIds.push(item.id);
+        }
+      }
+    }
+
+    if (prodIds.length === 0) return [];
+
+    const details = await Promise.all(
+      prodIds.slice(0, Math.min(limit, 10)).map((id) => mlGet(`/products/${id}`).catch(() => null))
+    );
+
+    const results: MLCandidate[] = [];
+    for (const d of details) {
+      if (!d || d.status !== "active" || d.quality_type === "PRIMITIVE") continue;
+      stockVerifyCache.set(d.id, { inStock: true, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      results.push({
+        id: d.id,
+        title: d.name,
+        price: d.buy_box_winner?.price || 0,
+        permalink: d.permalink || `https://www.mercadolivre.com.br/p/${d.id}`,
+        thumbnail: d.pictures?.[0]?.url,
+        source: "catalog",
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Pesquisa no catálogo oficial do ML e retorna APENAS produtos 100% comprovados com estoque ativo
+ * (sem "no-bids" e sem "no-winner" nas tags desmascaradas dos pickers), em apenas 1 rodada paralela.
+ */
+export async function searchMercadoLivreCatalog(query: string, limit = 8, _withDetails = false): Promise<MLCandidate[]> {
+  const cleanQ = stripFreebieSuffixes(query);
+  const q = encodeURIComponent(cleanQ);
+  const data = await mlGet(`/products/search?status=active&site_id=MLB&q=${q}&limit=${Math.min(limit, 10)}`);
   const rawItems = (data.results || []) as any[];
   if (rawItems.length === 0) return [];
 
@@ -256,10 +326,10 @@ export async function searchMercadoLivreCatalog(query: string, limit = 5, _withD
     }
   }
 
-  // Só faz chamada extra de irmão se ainda tivermos poucos candidatos verificados
-  if (verifiedMap.size < 3 && toCheckViaSibling.length > 0) {
+  // Checa irmãos em paralelo para confirmar se o próprio item retornado na busca tem estoque ativo
+  if (verifiedMap.size < 4 && toCheckViaSibling.length > 0) {
     await Promise.all(
-      toCheckViaSibling.slice(0, 2).map(async ({ target, siblingId }) => {
+      toCheckViaSibling.slice(0, 3).map(async ({ target, siblingId }) => {
         const sibDetail = await mlGet(`/products/${siblingId}`).catch(() => null);
         if (!sibDetail) return;
         const allSibPickers = (sibDetail.pickers || []).flatMap((pk: any) => pk.products || []);
@@ -283,7 +353,7 @@ export async function searchMercadoLivreCatalog(query: string, limit = 5, _withD
     );
   }
 
-  return Array.from(verifiedMap.values()).slice(0, Math.min(limit, 8));
+  return Array.from(verifiedMap.values()).slice(0, Math.min(limit, 10));
 }
 
 export async function searchMercadoLivre(query: string, limit = 10): Promise<MLCandidate[]> {
@@ -402,46 +472,56 @@ function extractKitQuantity(text: string): number {
  * com outro modelo, acessório avulso ou kit incompatível no Mercado Livre.
  */
 export function isStrictSameProduct(shopeeName: string, candidateTitle: string): boolean {
-  const fixedShopee = /fresa|broca|manicure|unha|lixadeira/i.test(shopeeName)
-    ? shopeeName.replace(/\bprego\b/gi, "unha")
-    : shopeeName;
+  const coreShopee = stripFreebieSuffixes(shopeeName);
+  const fixedShopee = /fresa|broca|manicure|unha|lixadeira/i.test(coreShopee)
+    ? coreShopee.replace(/\bprego\b/gi, "unha")
+    : coreShopee;
 
   const shopeeTokens = tokenize(fixedShopee);
   const candTokens = new Set(tokenize(candidateTitle));
   if (shopeeTokens.length === 0 || candTokens.size === 0) return false;
 
-  // 1. Pelo menos 1 substantivo principal dentre os 4 primeiros tokens não-numéricos precisa existir no candidato
-  const headNouns = shopeeTokens.filter((t) => !/^\d/.test(t) && t.length >= 3).slice(0, 4);
-  if (headNouns.length > 0 && !headNouns.some((h) => candTokens.has(h))) {
+  // 1. Pelo menos 1 substantivo principal dentre os 5 primeiros tokens não-numéricos precisa existir no candidato (aceita singular/plural)
+  const headNouns = shopeeTokens.filter((t) => !/^\d/.test(t) && t.length >= 3 && t !== "conjunto").slice(0, 5);
+  const hasHeadMatch = headNouns.some(
+    (h) =>
+      candTokens.has(h) ||
+      candTokens.has(h + "s") ||
+      (h.endsWith("s") && candTokens.has(h.slice(0, -1)))
+  );
+  if (headNouns.length > 0 && !hasHeadMatch) {
     return false;
   }
 
-  // 2. Se o produto da Shopee especifica um código de modelo (ex: g86, d20, a17, l99, ak6), o candidato DEVE conter esse código
-  const shopeeModels = extractModelCodes(fixedShopee);
+  // 2. Se o produto principal da Shopee especifica um código de modelo curto (ex: g86, d20, a17), o candidato DEVE conter esse código
+  const shopeeModels = extractModelCodes(fixedShopee).filter((m) => m.length <= 5);
   if (shopeeModels.length > 0) {
     const hasAllModels = shopeeModels.every((m) => candTokens.has(m));
     if (!hasAllModels) return false;
   }
 
-  // 3. Se o anúncio da Shopee é um combo com múltiplos brindes ("+ Fone + Smartwatch"), não pode casar com item avulso
-  const plusCount = (fixedShopee.match(/\+/g) || []).length;
-  if (plusCount >= 2 && (candidateTitle.match(/\+/g) || []).length < 1) {
-    return false;
-  }
-
-  // 4. Se a Shopee vende um Kit de várias peças/potes (>= 3) e o candidato é 1 unidade avulsa
+  // 3. Se a Shopee vende um Kit de várias peças/potes (>= 3) e o candidato é 1 unidade avulsa
   const shopeeQty = extractKitQuantity(fixedShopee);
   const candQty = extractKitQuantity(candidateTitle);
-  if (shopeeQty >= 3 && candQty === 1 && !/\bkit\b/i.test(candidateTitle)) {
+  if (shopeeQty >= 3 && candQty === 1 && !/\b(kit|jogo|conjunto)\b/i.test(candidateTitle)) {
     return false;
   }
 
-  // 5. Se o produto da Shopee é portátil/recarregável USB/sem fio, não pode casar com aparelho fixo 110V/220V sem USB
+  // 4. Se o produto da Shopee é portátil/recarregável USB/sem fio, não pode casar com aparelho fixo 110V/220V sem USB
   const shopeeNorm = normalize(fixedShopee);
   const candNorm = normalize(candidateTitle);
   const isShopeeUsbCordless = /\b(usb|recarregavel|sem fio|bateria)\b/.test(shopeeNorm) && !/\b(110v|127v|220v)\b/.test(shopeeNorm);
   const isCandMainsOnly = /\b(110v|127v|220v)\b/.test(candNorm) && !/\b(usb|recarregavel|sem fio|bivolt)\b/.test(candNorm);
   if (isShopeeUsbCordless && isCandMainsOnly) {
+    return false;
+  }
+
+  // 5. Se o produto da Shopee é apenas a broca/fresa/ponteira de unha (sem motor/pedal), não pode casar com a máquina lixadeira elétrica completa
+  const isShopeeNailBitOnly =
+    /\b(broca|brocas|fresa|fresas|ponteira|ponteiras)\b/.test(shopeeNorm) &&
+    !/\b(motor|pedal|maquina|aparelho|rpm|bivolt)\b/.test(shopeeNorm);
+  const isCandNailDrillMachine = /\b(motor|pedal|maquina|aparelho|rpm|bivolt|30000|20000)\b/.test(candNorm);
+  if (isShopeeNailBitOnly && isCandNailDrillMachine) {
     return false;
   }
 

@@ -11,13 +11,17 @@ import {
   sanitizeQueryFallback,
 } from "@/lib/mercadolivreAI";
 
-/** Redireciona para o anúncio equivalente e comprovadamente em estoque no Mercado Livre (com link de afiliado) e registra o clique. */
+/**
+ * Redireciona diretamente para a página do produto no Mercado Livre (/p/MLB...)
+ * identificada em segundo plano como a opção disponível mais barata, e registra o clique.
+ */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
+  const preResolvedMlb = request.nextUrl.searchParams.get("mlb")?.trim();
 
   let product = await prisma.product.findUnique({
     where: { slug },
-    select: { id: true, name: true, price: true, mlTitle: true, mlLink: true, mlAffiliateLink: true },
+    select: { id: true, name: true, price: true, mlTitle: true, mlPrice: true, mlLink: true, mlAffiliateLink: true },
   });
 
   if (!product) {
@@ -32,9 +36,22 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             { name: { contains: decodedSlug } },
           ],
         },
-        select: { id: true, name: true, price: true, mlTitle: true, mlLink: true, mlAffiliateLink: true },
+        select: { id: true, name: true, price: true, mlTitle: true, mlPrice: true, mlLink: true, mlAffiliateLink: true },
       });
     } catch {}
+  }
+
+  // 1. Se o card em segundo plano já identificou e validou o ID do produto mais barato (?mlb=MLB...), abre direto!
+  if (preResolvedMlb && /^MLB\d{6,12}$/.test(preResolvedMlb)) {
+    const directUrl = `https://www.mercadolivre.com.br/p/${preResolvedMlb}`;
+    const origin = request.nextUrl.searchParams.get("origin") || "direct";
+    const device = /mobile/i.test(request.headers.get("user-agent") || "") ? "mobile" : "desktop";
+    if (product) {
+      prisma.click
+        .create({ data: { productId: product.id, origin: `ml_${origin}`, device } })
+        .catch(() => {});
+    }
+    return NextResponse.redirect(buildMercadoLivreAffiliateUrl(directUrl, product?.mlAffiliateLink));
   }
 
   const queryName = request.nextUrl.searchParams.get("q")?.trim();
@@ -43,8 +60,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   let targetUrl = product?.mlAffiliateLink || product?.mlLink;
   let isVerifiedDirectProduct = false;
 
-  // Se o banco já tinha um link manual de afiliado (/sec/ ou produto.mercadolivre.com.br), mantém;
-  // se era um link de catálogo (/p/MLB...), verifica se realmente está em estoque e se é o mesmo produto!
   if (targetUrl) {
     if (product?.mlAffiliateLink && product.mlAffiliateLink.startsWith("http")) {
       isVerifiedDirectProduct = true;
@@ -63,8 +78,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
   }
 
-  // Se não temos um link direto auditado e com estoque ativo comprovado,
-  // executa a resolução com IA + filtro estrito de estoque e equivalência
   if (!isVerifiedDirectProduct) {
     try {
       const aiResult = await resolveMercadoLivreWithAI(searchName, product?.price);
@@ -80,6 +93,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                       mlLink: aiResult.url,
                       mlItemId: aiResult.matchedId,
                       mlTitle: aiResult.matchedTitle,
+                      mlPrice: aiResult.matchedPrice ?? product.mlPrice,
+                      mlCheckedAt: new Date(),
                     }
                   : {
                       mlLink: aiResult.url,
@@ -95,7 +110,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
   }
 
-  // Fallback seguro caso tudo falhe (sem truncar palavras ao meio)
   if (!targetUrl) {
     targetUrl = buildMlCleanSearchUrl(sanitizeQueryFallback(searchName));
   }
