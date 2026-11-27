@@ -439,7 +439,7 @@ function generateHumanScript({ title, products, siteUrl, theme }: {
   lines.push(``);
 
   const themeLabel = theme || "a sua casa";
-  lines.push(`Separei 10 achadinhos para ${themeLabel} que podem facilitar bastante o seu dia a dia — e tem coisa aqui a partir de ${minPrice}!`);
+  lines.push(`Separei 10 achadinhos para ${themeLabel} que podem facilitar bastante o seu dia a dia na prática!`);
   lines.push(``);
   lines.push(`Dá uma olhada no número ${highlightIndex}, porque ele é muito versátil e resolve um problema que quase todo mundo tem.`);
   lines.push(``);
@@ -486,14 +486,13 @@ function generateHumanScript({ title, products, siteUrl, theme }: {
     lines.push(``);
     lines.push(`Na Shopee, ele conta com nota ${rating} e ${sales} registradas.`);
     lines.push(``);
-    lines.push(`O preço confirmado no anúncio é de ${price}${discount ? `, com desconto anunciado de ${discount}` : ""}.`);
-    lines.push(``);
     lines.push(`${checkTip}`);
     lines.push(``);
-    lines.push(`Para ver todas as fotos e detalhes, o link é o número ${num} na descrição.`);
+    lines.push(`Para conferir o preço atualizado, todas as fotos e detalhes, o link é o número ${num} na descrição.`);
     lines.push(``);
     lines.push(`[EDIÇÃO]`);
-    lines.push(`- Card de preço destacado: ${price}${discount ? ` (${discount} OFF)` : ""}.`);
+    lines.push(`- Texto discreto na tela: "Confira o preço atualizado no link".`);
+    lines.push(`- Trilha musical suave e descontraída de fundo com redução automática durante a fala.`);
     lines.push(`- Movimento suave de câmera destacando os detalhes.`);
     lines.push(``);
 

@@ -11,6 +11,7 @@ import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
+import { findBackgroundMusic, buildAudioMixGraph } from './background_music.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -21,9 +22,9 @@ const userProfile = process.env.USERPROFILE || '';
 
 const FFMPEG_PATHS = [
   process.env.FFMPEG_PATH,
-  ffmpegInstaller?.path,
   'ffmpeg',
   localAppData ? join(localAppData, 'Microsoft/WinGet/Links/ffmpeg.exe') : null,
+  ffmpegInstaller?.path,
   'C:/Program Files/ffmpeg/bin/ffmpeg.exe',
   'C:/ffmpeg/bin/ffmpeg.exe',
 ].filter(Boolean);
@@ -147,12 +148,33 @@ function formatSpokenPrice(price) {
 }
 
 function sanitizeForTTS(text) {
-  return (text || '')
+  let clean = (text || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}]/gu, '')
     .replace(/[\uD800-\uDFFF]/g, '')
-    .replace(/[#*_~`\[\]()]/g, '')
+    .replace(/[#*_~`]/g, '')
+    .replace(/fale (exatamente o texto a seguir )?em portugu[eê]s do brasil[^:\n]*[:\n]+\s*/gi, '')
+    .replace(/\b(narração|locutor|apresentador|abertura|encerramento|cena|visual|áudio|edição)\s*:\s*/gi, '')
+    .replace(/\b1º\b/g, 'primeiro')
+    .replace(/\bnº\b/gi, 'número')
+    .replace(/\bUSB\b/gi, 'U S B')
+    .replace(/\bLED\b/gi, 'léd')
+    .replace(/\bWi-?Fi\b/gi, 'uai-fái')
+    .replace(/\bBluetooth\b/gi, 'blutúf')
+    .replace(/\bdesign\b/gi, 'dizáin')
+    .replace(/\bhall\b/gi, 'ról')
+    .replace(/\bcloset\b/gi, 'clôzet')
+    .replace(/\bair\s*fryer\b/gi, 'ér fráier')
+    .replace(/\bskincare\b/gi, 'cuidados com a pele')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (clean && !/[.!?…]$/.test(clean)) {
+    clean += '.';
+  }
+  return clean;
 }
 
 function getBenefit(name) {
@@ -258,7 +280,8 @@ async function synthesizeWithGeminiTTS(text, outWavPath, apiKey) {
             {
               parts: [
                 {
-                  text: `Fale em português do Brasil com voz entusiasmada e profissional para vídeo viral de achadinho da Shopee:\n\n${clean}`,
+                  // Modelos *-tts leem literalmente o campo `text` — enviar apenas a fala limpa!
+                  text: clean,
                 },
               ],
             },
@@ -279,13 +302,14 @@ async function synthesizeWithGeminiTTS(text, outWavPath, apiKey) {
       if (!res.ok) continue;
 
       const data = await res.json();
-      const part = data.candidates?.[0]?.content?.parts?.[0];
-      if (!part?.inlineData?.data) continue;
+      const parts = (data.candidates?.[0]?.content?.parts || []).filter((p) => p?.inlineData?.data);
+      if (parts.length === 0) continue;
 
-      const rawBuf = Buffer.from(part.inlineData.data, 'base64');
-      const mime = part.inlineData.mimeType || '';
+      const rawBuf = Buffer.concat(parts.map((p) => Buffer.from(p.inlineData.data, 'base64')));
+      const mime = parts[0].inlineData.mimeType || '';
 
-      const finalWav = mime.includes('wav') ? rawBuf : pcmToWav(rawBuf, 24000, 1, 16);
+      const silenceTail = Buffer.alloc(Math.round(24000 * 0.25) * 2);
+      const finalWav = mime.includes('wav') ? rawBuf : pcmToWav(Buffer.concat([rawBuf, silenceTail]), 24000, 1, 16);
       writeFileSync(outWavPath, finalWav);
       return 'gemini-tts';
     } catch {}
@@ -418,7 +442,9 @@ export function renderShortsFrame(product, progress = 0) {
     roundRect(ctx, cardX + 16, cardY + 16, cardW - 32, cardH - 32, 24);
     ctx.clip();
 
-    const zoom = 1.0 + progress * 0.05; // 5% de zoom gradual
+    // Movimento visual já no segundo zero (entrada dinâmica nos primeiros 0.8s + Ken Burns contínuo)
+    const entranceBoost = progress < 0.08 ? (1 - progress / 0.08) * 0.06 : 0;
+    const zoom = 1.0 + progress * 0.06 + entranceBoost;
     const baseScale = Math.min((cardW - 48) / product._img.width, (cardH - 48) / product._img.height);
     const finalScale = baseScale * zoom;
 
@@ -461,31 +487,8 @@ export function renderShortsFrame(product, progress = 0) {
   ctx.fillStyle = WHITE;
   curY = wrapText(ctx, product.name || 'Achadinho Incrível', infoX, curY, 920, 56, 2) + 25;
 
-  // Preço e Desconto
-  const priceNum = Number(product.price || 0);
-  const priceStr = `R$ ${priceNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-  ctx.font = '900 80px sans-serif';
-  ctx.fillStyle = ORANGE;
-  ctx.fillText(priceStr, infoX, curY + 65);
-
-  const priceWidth = ctx.measureText(priceStr).width;
-
-  // Badge de desconto
-  const discountPct = product.discount || product.discountRate;
-  if (discountPct) {
-    const badgeOffX = infoX + priceWidth + 24;
-    const badgeOffY = curY + 65 - 54;
-    ctx.fillStyle = '#DC2626';
-    roundRect(ctx, badgeOffX, badgeOffY, 150, 48, 12);
-    ctx.fill();
-
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillStyle = WHITE;
-    ctx.textAlign = 'center';
-    ctx.fillText(`-${discountPct}%`, badgeOffX + 75, badgeOffY + 34);
-    ctx.textAlign = 'left';
-  }
+  // Texto discreto no lugar do preço (valores mudam com frequência na Shopee)
+  drawDiscreetPriceNote(ctx, infoX, curY + 34);
 
   // 5. Botão Pulsante de Chamada à Ação (CTA)
   const ctaY = 1680;
@@ -509,6 +512,14 @@ export function renderShortsFrame(product, progress = 0) {
   ctx.textAlign = 'left';
 
   return canvas;
+}
+
+/** Linha discreta que substitui o preço em destaque (preço/desconto da Shopee mudam toda hora). */
+function drawDiscreetPriceNote(ctx, x, y) {
+  ctx.font = '600 30px sans-serif';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.textAlign = 'left';
+  ctx.fillText('Confira o preço atualizado no link', x, y);
 }
 
 export function renderShortsOverlay(product) {
@@ -591,31 +602,11 @@ export function renderShortsOverlay(product) {
   ctx.fillStyle = WHITE;
   curY = wrapText(ctx, product.name || 'Achadinho Incrível', infoX, curY, 920, 56, 2) + 25;
 
-  const priceNum = Number(product.price || 0);
-  const priceStr = `R$ ${priceNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-  ctx.font = '900 80px sans-serif';
-  ctx.fillStyle = ORANGE;
-  ctx.fillText(priceStr, infoX, curY + 65);
-
-  const priceWidth = ctx.measureText(priceStr).width;
-  const discountPct = product.discount || product.discountRate;
-  if (discountPct) {
-    const badgeOffX = infoX + priceWidth + 24;
-    const badgeOffY = curY + 65 - 54;
-    ctx.fillStyle = '#DC2626';
-    roundRect(ctx, badgeOffX, badgeOffY, 150, 48, 12);
-    ctx.fill();
-
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillStyle = WHITE;
-    ctx.textAlign = 'center';
-    ctx.fillText(`-${discountPct}%`, badgeOffX + 75, badgeOffY + 34);
-    ctx.textAlign = 'left';
-  }
+  // Texto discreto no lugar do preço (valores mudam com frequência na Shopee)
+  drawDiscreetPriceNote(ctx, infoX, curY + 34);
 
   // Micro-badge de Frete Grátis e Cupons da Shopee (Gatilho de Conversão)
-  const freteY = curY + 65 + 24;
+  const freteY = curY + 64;
   ctx.fillStyle = '#059669';
   roundRect(ctx, infoX, freteY, 360, 44, 12);
   ctx.fill();
@@ -652,6 +643,7 @@ export async function generateShorts({
   canal = 'Achadinhos do Dia',
   siteUrl = 'https://achadinhosdodia.com.br',
   withAudio = true,
+  withMusic = true,
   outputPath,
   onProgress,
 }) {
@@ -683,12 +675,11 @@ export async function generateShorts({
   }
 
   // 1. Narração estilo TechZone para Shorts (rápida, 10 a 14s)
+  // Começa pelo que o produto FAZ (resultado prático), sem anunciar preço — o preço fica no link.
   const shortTitle = getShortName(product.name);
   const benefit = getBenefit(product.name);
-  const priceSpoken = formatSpokenPrice(product.price);
-  const discountText = product.discount || product.discountRate ? `com ${product.discount || product.discountRate}% de desconto` : 'com frete super rápido';
 
-  const defaultScript = `Olha só esse achadinho incrível que eu encontrei na Shopee! É o ${shortTitle}. ${benefit} E o melhor de tudo é o preço: está saindo por apenas ${priceSpoken}, ${discountText}. O link oficial com frete grátis tá fixado no primeiro comentário!`;
+  const defaultScript = `Olha o que esse ${shortTitle} faz! ${benefit} É daqueles achadinhos da Shopee que facilitam a rotina de verdade, com ótimas avaliações de quem já comprou. O link oficial com o preço atualizado tá fixado no primeiro comentário!`;
   const scriptText = product.scriptText ? product.scriptText.trim() : defaultScript;
 
   let totalDuration = 12.0;
@@ -714,6 +705,10 @@ export async function generateShorts({
   }
 
   // 2. Verificar se há vídeo real do vendedor Shopee disponível
+  // Trilha de fundo descontraída (baixinha, abaixa sozinha durante a narração)
+  const musicPath = withMusic ? findBackgroundMusic(ROOT) : null;
+  if (musicPath) onProgress?.(`🎵 Música de fundo: ${musicPath.split(/[\\/]/).pop()}`);
+
   let sellerLocalPath = null;
   if (product.sellerVideoUrl && typeof product.sellerVideoUrl === 'string' && product.sellerVideoUrl.startsWith('http')) {
     onProgress?.('Baixando vídeo real do vendedor da Shopee...');
@@ -751,22 +746,50 @@ export async function generateShorts({
       '[0:v]scale=920:980:force_original_aspect_ratio=decrease,pad=920:980:(920-iw)/2:(980-ih)/2:color=black@0[fg]',
       '[bg][fg]overlay=80:240[with_fg]',
       '[with_fg][1:v]overlay=0:0[vout]',
-    ].join(';');
+    ];
+
+    // Pula o 1º segundo parado que muitos vídeos da Shopee têm na capa, começando direto na ação
+    let sellerStartOffset = 0;
+    const ffprobe = findFFprobe();
+    if (ffprobe) {
+      try {
+        const durOut = execSync(
+          `"${ffprobe}" -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${sellerLocalPath}"`,
+          { encoding: 'utf-8' }
+        ).trim();
+        const sellerDur = parseFloat(durOut);
+        if (Number.isFinite(sellerDur) && sellerDur > 5.5) {
+          sellerStartOffset = 1.2;
+        }
+      } catch {}
+    }
 
     const ffmpegArgs = [
       '-y',
       '-stream_loop', '-1',
+      ...(sellerStartOffset > 0 ? ['-ss', String(sellerStartOffset)] : []),
       '-i', sellerLocalPath,
       '-loop', '1',
       '-i', overlayPath,
     ];
 
+    let nextInput = 2;
+    let voiceIdx = null;
+    let musicIdx = null;
     if (audioPath && existsSync(audioPath)) {
       ffmpegArgs.push('-i', audioPath);
+      voiceIdx = nextInput++;
+    }
+    if (musicPath) {
+      ffmpegArgs.push('-stream_loop', '-1', '-i', musicPath);
+      musicIdx = nextInput++;
     }
 
+    const audioMix = buildAudioMixGraph({ voiceIdx, musicIdx, duration: totalDuration });
+    if (audioMix) filterComplex.push(audioMix.graph);
+
     ffmpegArgs.push(
-      '-filter_complex', filterComplex,
+      '-filter_complex', filterComplex.join(';'),
       '-map', '[vout]',
       '-c:v', 'libx264',
       '-preset', 'veryfast',
@@ -776,10 +799,9 @@ export async function generateShorts({
       '-t', String(totalDuration.toFixed(3)),
     );
 
-    if (audioPath && existsSync(audioPath)) {
+    if (audioMix) {
       ffmpegArgs.push(
-        '-map', '2:a',
-        '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+        '-map', audioMix.label,
         '-c:a', 'aac',
         '-b:a', '192k',
         '-shortest'
@@ -821,8 +843,21 @@ export async function generateShorts({
       '-i', join(tmpDir, 'frame_%05d.jpg'),
     ];
 
+    let nextInput = 1;
+    let voiceIdx = null;
+    let musicIdx = null;
     if (audioPath && existsSync(audioPath)) {
       ffmpegArgs.push('-i', audioPath);
+      voiceIdx = nextInput++;
+    }
+    if (musicPath) {
+      ffmpegArgs.push('-stream_loop', '-1', '-i', musicPath);
+      musicIdx = nextInput++;
+    }
+
+    const audioMix = buildAudioMixGraph({ voiceIdx, musicIdx, duration: totalDuration });
+    if (audioMix) {
+      ffmpegArgs.push('-filter_complex', audioMix.graph, '-map', '0:v', '-map', audioMix.label);
     }
 
     ffmpegArgs.push(
@@ -833,8 +868,7 @@ export async function generateShorts({
       '-pix_fmt', 'yuv420p',
     );
 
-    if (audioPath && existsSync(audioPath)) {
-      ffmpegArgs.push('-af', 'loudnorm=I=-16:TP=-1.5:LRA=11');
+    if (audioMix) {
       ffmpegArgs.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
     }
 
@@ -875,6 +909,7 @@ if (process.argv[1] && process.argv[1].endsWith('generate_shorts.mjs')) {
       canal: payload.canal,
       siteUrl: payload.siteUrl,
       withAudio: payload.withAudio !== false,
+      withMusic: payload.withMusic !== false,
       outputPath: outPath,
       onProgress: (m) => console.log(m),
     })

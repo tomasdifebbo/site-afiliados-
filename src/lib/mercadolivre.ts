@@ -118,6 +118,62 @@ async function mlGet(path: string): Promise<any> {
 
 /** Busca anúncios. Usa /sites/MLB/search e, se bloqueado (403), cai para a busca de catálogo. */
 let siteSearchForbiddenUntil = 0;
+const stockVerifyCache = new Map<string, { inStock: boolean; expiresAt: number }>();
+const STOCK_CACHE_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Verifica se um produto de catálogo (/p/MLB...) tem estoque ativo real no Mercado Livre.
+ * Na API de catálogo do ML, o próprio item consultado tem a tag mascarada como "selected",
+ * mas ao consultar os pickers de um item irmão, as tags reais ("no-bids" / "no-winner") aparecem.
+ */
+export async function verifyMercadoLivreProductInStock(productIdOrUrl: string): Promise<boolean> {
+  const match = (productIdOrUrl || "").match(/MLB\d{6,12}/);
+  if (!match) return false;
+  const mlbId = match[0];
+
+  const cached = stockVerifyCache.get(mlbId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.inStock;
+  }
+
+  try {
+    const detail = await mlGet(`/products/${mlbId}`).catch(() => null);
+    if (!detail || detail.status !== "active" || detail.quality_type === "PRIMITIVE") {
+      stockVerifyCache.set(mlbId, { inStock: false, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      return false;
+    }
+
+    if (detail.buy_box_winner?.item_id || (detail.permalink && detail.permalink.startsWith("http"))) {
+      stockVerifyCache.set(mlbId, { inStock: true, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      return true;
+    }
+
+    const allPickerProds = (detail.pickers || []).flatMap((pk: any) => pk.products || []);
+    const sibling = allPickerProds.find((p: any) => p?.product_id && p.product_id !== mlbId);
+    if (!sibling) {
+      // Sem irmãos nos pickers e sem buy_box_winner explícito -> não é possível garantir estoque ativo
+      stockVerifyCache.set(mlbId, { inStock: false, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      return false;
+    }
+
+    const sibDetail = await mlGet(`/products/${sibling.product_id}`).catch(() => null);
+    if (!sibDetail) return false;
+
+    const sibPickerProds = (sibDetail.pickers || []).flatMap((pk: any) => pk.products || []);
+    const targetInSib = sibPickerProds.find((p: any) => p?.product_id === mlbId);
+    if (!targetInSib) {
+      stockVerifyCache.set(mlbId, { inStock: false, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      return false;
+    }
+
+    const tags: string[] = targetInSib.tags || [];
+    const inStock = !tags.includes("no-bids") && !tags.includes("no-winner");
+    stockVerifyCache.set(mlbId, { inStock, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+    return inStock;
+  } catch {
+    return false;
+  }
+}
 
 export async function hydrateMercadoLivreCatalogCandidates(candidates: MLCandidate[]): Promise<MLCandidate[]> {
   return Promise.all(
@@ -135,19 +191,99 @@ export async function hydrateMercadoLivreCatalogCandidates(candidates: MLCandida
   );
 }
 
-/** Pesquisa apenas no catálogo oficial ML sem tentar /sites/MLB/search */
-export async function searchMercadoLivreCatalog(query: string, limit = 6, withDetails = false): Promise<MLCandidate[]> {
+/**
+ * Pesquisa no catálogo oficial do ML e retorna APENAS produtos 100% comprovados com estoque ativo
+ * (sem "no-bids" e sem "no-winner" nas tags desmascaradas dos pickers), em apenas 1 rodada paralela (~500ms).
+ */
+export async function searchMercadoLivreCatalog(query: string, limit = 5, _withDetails = false): Promise<MLCandidate[]> {
   const q = encodeURIComponent(query);
-  const data = await mlGet(`/products/search?status=active&site_id=MLB&q=${q}&limit=${Math.min(limit, 8)}`);
-  const items = ((data.results || []) as any[]).map((p) => ({
-    id: p.id,
-    title: p.name,
-    price: 0,
-    permalink: `https://www.mercadolivre.com.br/p/${p.id}`,
-    thumbnail: p.pictures?.[0]?.url,
-    source: "catalog" as const,
-  }));
-  return withDetails ? hydrateMercadoLivreCatalogCandidates(items) : items;
+  const data = await mlGet(`/products/search?status=active&site_id=MLB&q=${q}&limit=${Math.min(limit, 5)}`);
+  const rawItems = (data.results || []) as any[];
+  if (rawItems.length === 0) return [];
+
+  const details = await Promise.all(rawItems.map((p) => mlGet(`/products/${p.id}`).catch(() => null)));
+
+  const verifiedMap = new Map<string, MLCandidate>();
+  const toCheckViaSibling: Array<{ target: any; siblingId: string }> = [];
+
+  for (const d of details) {
+    if (!d || d.status !== "active" || d.quality_type === "PRIMITIVE") continue;
+
+    if (d.buy_box_winner?.item_id || (d.permalink && d.permalink.startsWith("http"))) {
+      stockVerifyCache.set(d.id, { inStock: true, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+      verifiedMap.set(d.id, {
+        id: d.id,
+        title: d.name,
+        price: d.buy_box_winner?.price || 0,
+        permalink: d.permalink || `https://www.mercadolivre.com.br/p/${d.id}`,
+        thumbnail: d.pictures?.[0]?.url,
+        source: "catalog",
+      });
+    }
+
+    const allPickerProds = (d.pickers || []).flatMap((pk: any) => pk.products || []);
+    let firstSiblingId: string | null = null;
+
+    for (const pkProd of allPickerProds) {
+      if (!pkProd?.product_id || pkProd.product_id === d.id) continue;
+      if (!firstSiblingId) firstSiblingId = pkProd.product_id;
+
+      const tags: string[] = pkProd.tags || [];
+      const isOut = tags.includes("no-bids") || tags.includes("no-winner");
+      stockVerifyCache.set(pkProd.product_id, { inStock: !isOut, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+
+      if (!isOut && !verifiedMap.has(pkProd.product_id)) {
+        const baseName = d.name || d.family_name || "";
+        const variantName = pkProd.product_name || pkProd.picker_label || "";
+        const combinedTitle =
+          variantName && baseName && !variantName.toLowerCase().includes(baseName.split(" ")[0].toLowerCase())
+            ? `${baseName} (${variantName})`
+            : variantName || baseName;
+
+        verifiedMap.set(pkProd.product_id, {
+          id: pkProd.product_id,
+          title: combinedTitle,
+          price: 0,
+          permalink: `https://www.mercadolivre.com.br/p/${pkProd.product_id}`,
+          thumbnail: pkProd.thumbnail || d.pictures?.[0]?.url,
+          source: "catalog",
+        });
+      }
+    }
+
+    if (firstSiblingId && !verifiedMap.has(d.id)) {
+      toCheckViaSibling.push({ target: d, siblingId: firstSiblingId });
+    }
+  }
+
+  // Só faz chamada extra de irmão se ainda tivermos poucos candidatos verificados
+  if (verifiedMap.size < 3 && toCheckViaSibling.length > 0) {
+    await Promise.all(
+      toCheckViaSibling.slice(0, 2).map(async ({ target, siblingId }) => {
+        const sibDetail = await mlGet(`/products/${siblingId}`).catch(() => null);
+        if (!sibDetail) return;
+        const allSibPickers = (sibDetail.pickers || []).flatMap((pk: any) => pk.products || []);
+        const entry = allSibPickers.find((x: any) => x?.product_id === target.id);
+        if (!entry) return;
+        const tags: string[] = entry.tags || [];
+        const isOut = tags.includes("no-bids") || tags.includes("no-winner");
+        stockVerifyCache.set(target.id, { inStock: !isOut, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+
+        if (!isOut && !verifiedMap.has(target.id)) {
+          verifiedMap.set(target.id, {
+            id: target.id,
+            title: target.name,
+            price: target.buy_box_winner?.price || 0,
+            permalink: `https://www.mercadolivre.com.br/p/${target.id}`,
+            thumbnail: target.pictures?.[0]?.url,
+            source: "catalog",
+          });
+        }
+      })
+    );
+  }
+
+  return Array.from(verifiedMap.values()).slice(0, Math.min(limit, 8));
 }
 
 export async function searchMercadoLivre(query: string, limit = 10): Promise<MLCandidate[]> {
@@ -240,16 +376,86 @@ export function buildQuery(name: string): string {
   return tokenize(name).slice(0, 5).join(" ");
 }
 
-export const MIN_MATCH_SCORE = 0.20;
+export const MIN_MATCH_SCORE = 0.55;
 
-/** Encontra o anúncio do ML mais parecido com o produto da Shopee, ou null. */
+const UNIT_OR_COMMON_ALPHANUM = /^(?:\d+(?:g|kg|mg|ml|l|w|v|mah|gb|tb|cm|mm|m|pcs|pecas|caps|capsulas|un|und|hz|x|fps|mp)|[12345]g|110v|127v|220v|bivolt|usb|led|tws|nfc|rgb|hd|fhd|4k|ip\d+|xxf|xf|3xf)$/i;
+
+function extractModelCodes(text: string): string[] {
+  const norm = normalize(text);
+  return norm
+    .split(" ")
+    .filter((t) => t.length >= 2 && /[a-z]/.test(t) && /\d/.test(t) && !UNIT_OR_COMMON_ALPHANUM.test(t));
+}
+
+function extractKitQuantity(text: string): number {
+  const norm = normalize(text);
+  const m =
+    norm.match(/\b(?:kit|combo|jogo)\s*(?:com\s*)?(\d{1,3})\b/) ||
+    norm.match(/\b(\d{1,3})\s*(?:pecas|pcs|potes|frascos)\b/);
+  if (!m) return 1;
+  const n = parseInt(m[1], 10);
+  return Number.isFinite(n) && n > 1 ? n : 1;
+}
+
+/**
+ * Verificação determinística rigorosa para impedir que um produto da Shopee case
+ * com outro modelo, acessório avulso ou kit incompatível no Mercado Livre.
+ */
+export function isStrictSameProduct(shopeeName: string, candidateTitle: string): boolean {
+  const fixedShopee = /fresa|broca|manicure|unha|lixadeira/i.test(shopeeName)
+    ? shopeeName.replace(/\bprego\b/gi, "unha")
+    : shopeeName;
+
+  const shopeeTokens = tokenize(fixedShopee);
+  const candTokens = new Set(tokenize(candidateTitle));
+  if (shopeeTokens.length === 0 || candTokens.size === 0) return false;
+
+  // 1. Pelo menos 1 substantivo principal dentre os 4 primeiros tokens não-numéricos precisa existir no candidato
+  const headNouns = shopeeTokens.filter((t) => !/^\d/.test(t) && t.length >= 3).slice(0, 4);
+  if (headNouns.length > 0 && !headNouns.some((h) => candTokens.has(h))) {
+    return false;
+  }
+
+  // 2. Se o produto da Shopee especifica um código de modelo (ex: g86, d20, a17, l99, ak6), o candidato DEVE conter esse código
+  const shopeeModels = extractModelCodes(fixedShopee);
+  if (shopeeModels.length > 0) {
+    const hasAllModels = shopeeModels.every((m) => candTokens.has(m));
+    if (!hasAllModels) return false;
+  }
+
+  // 3. Se o anúncio da Shopee é um combo com múltiplos brindes ("+ Fone + Smartwatch"), não pode casar com item avulso
+  const plusCount = (fixedShopee.match(/\+/g) || []).length;
+  if (plusCount >= 2 && (candidateTitle.match(/\+/g) || []).length < 1) {
+    return false;
+  }
+
+  // 4. Se a Shopee vende um Kit de várias peças/potes (>= 3) e o candidato é 1 unidade avulsa
+  const shopeeQty = extractKitQuantity(fixedShopee);
+  const candQty = extractKitQuantity(candidateTitle);
+  if (shopeeQty >= 3 && candQty === 1 && !/\bkit\b/i.test(candidateTitle)) {
+    return false;
+  }
+
+  // 5. Se o produto da Shopee é portátil/recarregável USB/sem fio, não pode casar com aparelho fixo 110V/220V sem USB
+  const shopeeNorm = normalize(fixedShopee);
+  const candNorm = normalize(candidateTitle);
+  const isShopeeUsbCordless = /\b(usb|recarregavel|sem fio|bateria)\b/.test(shopeeNorm) && !/\b(110v|127v|220v)\b/.test(shopeeNorm);
+  const isCandMainsOnly = /\b(110v|127v|220v)\b/.test(candNorm) && !/\b(usb|recarregavel|sem fio|bivolt)\b/.test(candNorm);
+  if (isShopeeUsbCordless && isCandMainsOnly) {
+    return false;
+  }
+
+  return true;
+}
+
+/** Encontra o anúncio do ML comprovadamente em estoque e equivalente ao produto da Shopee, ou null. */
 export async function findBestMatch(name: string, shopeePrice?: number | null): Promise<MLMatch | null> {
   const query = buildQuery(name);
   if (!query) return null;
 
   let candidates = await searchMercadoLivre(query, 10);
 
-  // Se não encontrar candidatos, tenta versão mais concisa (primeiras 3 palavras)
+  // Se não encontrar candidatos em estoque, tenta versão mais concisa (primeiras 3 palavras)
   if (candidates.length === 0) {
     const shortQuery = tokenize(name).slice(0, 3).join(" ");
     if (shortQuery && shortQuery !== query) {
@@ -262,19 +468,16 @@ export async function findBestMatch(name: string, shopeePrice?: number | null): 
   let best: MLMatch | null = null;
 
   for (const c of candidates) {
+    if (!isStrictSameProduct(name, c.title)) continue;
+
     if (c.price && c.price > 0 && shopeePrice && shopeePrice > 0) {
       const ratio = c.price / shopeePrice;
-      if (ratio < 0.25 || ratio > 4) continue;
+      if (ratio < 0.35 || ratio > 3.0) continue;
     }
     const score = similarity(name, c.title);
-    if (!best || score > best.score) {
+    if (score >= MIN_MATCH_SCORE && (!best || score > best.score)) {
       best = { ...c, score };
     }
-  }
-
-  // Se nenhum atingir o score estrito, seleciona o primeiro produto do catálogo ML
-  if (!best || best.score < MIN_MATCH_SCORE) {
-    best = { ...candidates[0], score: 0.3 };
   }
 
   return best;

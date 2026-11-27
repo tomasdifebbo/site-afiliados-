@@ -10,6 +10,7 @@ import { execSync, spawn } from 'child_process';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'fs';
 import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { findBackgroundMusic, buildAudioMixGraph } from './background_music.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -157,8 +158,20 @@ function sanitizeForTTS(text) {
     // Remove markdown symbols
     .replace(/[#*_~`]/g, '')
     // Remove accidental prompt directions or prefixes
-    .replace(/fale em portugu[eê]s do brasil[^:]*:\s*/gi, '')
+    .replace(/fale (exatamente o texto a seguir )?em portugu[eê]s do brasil[^:\n]*[:\n]+\s*/gi, '')
     .replace(/\b(narração|locutor|apresentador|abertura|encerramento|cena|visual|áudio|edição)\s*:\s*/gi, '')
+    // Ajustes fonéticos para termos em inglês/abreviações comuns
+    .replace(/\b1º\b/g, 'primeiro')
+    .replace(/\bnº\b/gi, 'número')
+    .replace(/\bUSB\b/gi, 'U S B')
+    .replace(/\bLED\b/gi, 'léd')
+    .replace(/\bWi-?Fi\b/gi, 'uai-fái')
+    .replace(/\bBluetooth\b/gi, 'blutúf')
+    .replace(/\bdesign\b/gi, 'dizáin')
+    .replace(/\bhall\b/gi, 'ról')
+    .replace(/\bcloset\b/gi, 'clôzet')
+    .replace(/\bair\s*fryer\b/gi, 'ér fráier')
+    .replace(/\bskincare\b/gi, 'cuidados com a pele')
     // Normalize spacing
     .replace(/\s+/g, ' ')
     .trim();
@@ -289,13 +302,14 @@ async function synthesizeWithGeminiTTS(text, outWavPath, apiKey) {
       if (!res.ok) continue;
 
       const data = await res.json();
-      const part = data.candidates?.[0]?.content?.parts?.[0];
-      if (!part?.inlineData?.data) continue;
+      const parts = (data.candidates?.[0]?.content?.parts || []).filter((p) => p?.inlineData?.data);
+      if (parts.length === 0) continue;
 
-      const rawBuf = Buffer.from(part.inlineData.data, 'base64');
-      const mime = part.inlineData.mimeType || '';
+      const rawBuf = Buffer.concat(parts.map((p) => Buffer.from(p.inlineData.data, 'base64')));
+      const mime = parts[0].inlineData.mimeType || '';
 
-      const finalWav = mime.includes('wav') ? rawBuf : pcmToWav(rawBuf, 24000, 1, 16);
+      const silenceTail = Buffer.alloc(Math.round(24000 * 0.25) * 2);
+      const finalWav = mime.includes('wav') ? rawBuf : pcmToWav(Buffer.concat([rawBuf, silenceTail]), 24000, 1, 16);
       writeFileSync(outWavPath, finalWav);
       return 'gemini-tts';
     } catch {}
@@ -613,14 +627,11 @@ export async function renderProductCanvas(product, numero, progress = 0) {
   ctx.fillText(soldText, rightX + 90, curY);
   curY += 65;
 
-  // Bloco de Preço destacado
-  if (product.price) {
-    ctx.font = '900 86px sans-serif';
-    ctx.fillStyle = ORANGE;
-    const priceStr = `R$ ${Number(product.price).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    ctx.fillText(priceStr, rightX, curY + 65);
-    curY += 120;
-  }
+  // Texto discreto no lugar do preço (preços da Shopee mudam com frequência)
+  ctx.font = '500 28px sans-serif';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.fillText('Confira o preço atualizado no link', rightX, curY + 10);
+  curY += 50;
 
   // Botão / Pílula do Link na Descrição
   ctx.font = 'bold 28px sans-serif';
@@ -697,6 +708,7 @@ export async function generateVideo({
   canal = 'Achadinhos do Dia',
   siteUrl = 'https://achadinhosdodia.com.br',
   withAudio = true,
+  withMusic = true,
   scriptTexts: customScriptTexts,
   outputPath,
   onProgress,
@@ -738,13 +750,10 @@ export async function generateVideo({
     const champShort = getShortName(champProduct?.name);
     const champSalesStr = champProduct?.sales ? `mais de ${champProduct.sales} unidades vendidas` : 'milhares de pedidos';
 
-    const cheapest = [...products].sort((a, b) => (Number(a.price) || 999) - (Number(b.price) || 999))[0];
-    const minPriceSpoken = formatSpokenPrice(cheapest?.price);
-
-    // Abertura dinâmica Achadinhos do Dia
+    // Abertura dinâmica Achadinhos do Dia (sem anunciar preço — o valor atualizado fica no link)
     const catLabel = categoria || 'a sua rotina';
     scriptTexts.push(
-      `E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje selecionamos na Shopee os achadinhos mais úteis e surpreendentes para ${catLabel}. Tem opções a partir de apenas ${minPriceSpoken}, e segura aí porque o item número ${champIdx}, o ${champShort}, já passou de ${champSalesStr}! Bora conferir cada um deles!`
+      `E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje selecionamos na Shopee os achadinhos mais úteis e surpreendentes para ${catLabel}. E segura aí porque o item número ${champIdx}, o ${champShort}, já passou de ${champSalesStr}! Bora conferir cada um deles!`
     );
 
     // Produtos com narrativa viva e dinâmica
@@ -754,12 +763,11 @@ export async function generateVideo({
       const isChamp = num === champIdx;
       const shortTitle = getShortName(p.name);
       const benefit = getBenefit(p.name);
-      const priceSpoken = formatSpokenPrice(p.price);
       const salesText = p.sales ? `são mais de ${p.sales >= 1000 ? Math.floor(p.sales / 1000) * 1000 : p.sales} vendas confirmadas` : 'com alta procura';
 
       if (isChamp) {
         scriptTexts.push(
-          `E chegamos no grande campeão de vendas da Shopee: o ${shortTitle}! Esse é aquele item que viralizou de verdade por resolver um problemão com muita facilidade. Ele já conta com ${salesText} e está saindo por apenas ${priceSpoken}. O link com desconto garantido é o número ${num} na descrição!`
+          `E chegamos no grande campeão de vendas da Shopee: o ${shortTitle}! Esse é aquele item que viralizou de verdade por resolver um problemão com muita facilidade. Ele já conta com ${salesText}. O link com o preço atualizado é o número ${num} na descrição!`
         );
       } else {
         const situationalHooks = [
@@ -776,7 +784,7 @@ export async function generateVideo({
         ];
         const hook = situationalHooks[Math.min(i, situationalHooks.length - 1)];
         scriptTexts.push(
-          `${hook} ${benefit} Na Shopee ele tem excelente aprovação dos compradores e ${salesText}. O preço confirmado no anúncio é de apenas ${priceSpoken}. O link oficial com todas as opções é o número ${num} na descrição.`
+          `${hook} ${benefit} Na Shopee ele tem excelente aprovação dos compradores e ${salesText}. O link oficial com o preço atualizado é o número ${num} na descrição.`
         );
       }
     }
@@ -916,6 +924,11 @@ export async function generateVideo({
 
   onProgress?.('Compilando vídeo final em MP4 com FFmpeg...');
 
+  // Trilha de fundo descontraída (baixinha, abaixa sozinha durante a narração)
+  const totalVideoDuration = sceneDurations.reduce((a, b) => a + b, 0);
+  const musicPath = withMusic ? findBackgroundMusic(ROOT) : null;
+  if (musicPath) onProgress?.(`🎵 Música de fundo: ${musicPath.split(/[\\/]/).pop()}`);
+
   // 6. Executa FFmpeg final
   await new Promise((resolve, reject) => {
     const args = [
@@ -924,15 +937,27 @@ export async function generateVideo({
       '-i', join(tmpDir, 'frame_%06d.jpg'),
     ];
 
+    let nextInput = 1;
+    let voiceIdx = null;
+    let musicIdx = null;
     if (fullAudioPath && existsSync(fullAudioPath)) {
       args.push('-i', fullAudioPath);
-      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-crf', '22', '-pix_fmt', 'yuv420p');
-      // Normalização profissional de áudio EBU R128 / YouTube (-16 LUFS, True Peak -1.5 dB)
-      args.push('-af', 'loudnorm=I=-16:TP=-1.5:LRA=11');
-      args.push('-c:a', 'aac', '-b:a', '192k');
-      args.push('-shortest');
-    } else {
-      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-crf', '22', '-pix_fmt', 'yuv420p');
+      voiceIdx = nextInput++;
+    }
+    if (musicPath) {
+      args.push('-stream_loop', '-1', '-i', musicPath);
+      musicIdx = nextInput++;
+    }
+
+    // Narração normalizada EBU R128 / YouTube (-16 LUFS, True Peak -1.5 dB) + música com ducking
+    const audioMix = buildAudioMixGraph({ voiceIdx, musicIdx, duration: totalVideoDuration });
+    if (audioMix) {
+      args.push('-filter_complex', audioMix.graph, '-map', '0:v', '-map', audioMix.label);
+    }
+
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-crf', '22', '-pix_fmt', 'yuv420p');
+    if (audioMix) {
+      args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
     }
 
     args.push('-movflags', '+faststart', outputPath);

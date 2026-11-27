@@ -1409,7 +1409,8 @@ export function DarkVideoPipeline() {
                 </h4>
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.85rem", color: "#475569" }}>
                   <div><strong>Produto:</strong> {selectedProduct.productName}</div>
-                  <div><strong>Preço no Vídeo:</strong> R$ {Number(selectedProduct.price || 0).toFixed(2).replace(".", ",")}</div>
+                  <div><strong>Texto no Vídeo:</strong> Confira o preço atualizado no link (discreto, sem valor fixo na tela)</div>
+                  <div><strong>Trilha Musical:</strong> 🎵 Música instrumental suave de fundo (com redução automática na voz)</div>
                   {maskedLink && (
                     <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                       <strong>Link Mascarado:</strong>

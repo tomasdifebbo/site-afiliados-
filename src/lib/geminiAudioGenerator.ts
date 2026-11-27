@@ -25,6 +25,44 @@ function pcmToWav(pcmBuffer: Buffer, sampleRate = 24000, numChannels = 1, bitsPe
   return Buffer.concat([header, pcmBuffer]);
 }
 
+function sanitizeForTTS(raw: string): string {
+  let clean = (raw || "")
+    // Remove direções de roteiro entre colchetes ou parênteses
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    // Remove URLs caso escapem para o texto falado
+    .replace(/https?:\/\/\S+/gi, " ")
+    // Remove emojis e símbolos markdown
+    .replace(
+      /[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}]/gu,
+      ""
+    )
+    .replace(/[\uD800-\uDFFF]/g, "")
+    .replace(/[#*_~`]/g, "")
+    // Remove instruções acidentais de prompt ou rubricas
+    .replace(/fale (exatamente o texto a seguir )?em portugu[eê]s do brasil[^:\n]*[:\n]+\s*/gi, "")
+    .replace(/\b(narração|locutor|apresentador|abertura|encerramento|cena|visual|áudio|edição)\s*:\s*/gi, "")
+    // Ajustes fonéticos para termos em inglês/abreviações comuns em produtos da Shopee
+    .replace(/\b1º\b/g, "primeiro")
+    .replace(/\bnº\b/gi, "número")
+    .replace(/\bUSB\b/gi, "U S B")
+    .replace(/\bLED\b/gi, "léd")
+    .replace(/\bWi-?Fi\b/gi, "uai-fái")
+    .replace(/\bBluetooth\b/gi, "blutúf")
+    .replace(/\bdesign\b/gi, "dizáin")
+    .replace(/\bhall\b/gi, "ról")
+    .replace(/\bcloset\b/gi, "clôzet")
+    .replace(/\bair\s*fryer\b/gi, "ér fráier")
+    .replace(/\bskincare\b/gi, "cuidados com a pele")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (clean && !/[.!?…]$/.test(clean)) {
+    clean += ".";
+  }
+  return clean;
+}
+
 /**
  * Sintetiza narração neural de alta qualidade diretamente com a API do Google Gemini
  * Salva o áudio gerado em public/audio/ e retorna a URL pública acessível no navegador.
@@ -41,12 +79,7 @@ export async function synthesizeVoiceWithGemini(params: {
     return null;
   }
 
-  const cleanText = params.text
-    .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}]/gu, "")
-    .replace(/[\uD800-\uDFFF]/g, "")
-    .replace(/[#*_~`\[\]()]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const cleanText = sanitizeForTTS(params.text);
 
   if (!cleanText) return null;
 
@@ -64,7 +97,9 @@ export async function synthesizeVoiceWithGemini(params: {
             {
               parts: [
                 {
-                  text: `Fale exatamente o texto a seguir em português do Brasil com entonação entusiasmada, dinâmica e profissional para um vídeo de achadinho da Shopee:\n\n${cleanText}`,
+                  // IMPORTANTE: Modelos *-tts leem literalmente tudo que está em `text`.
+                  // Nunca envie instruções ("Fale em português...") aqui dentro!
+                  text: cleanText,
                 },
               ],
             },
@@ -89,22 +124,22 @@ export async function synthesizeVoiceWithGemini(params: {
       }
 
       const data = await res.json();
-      const part = data.candidates?.[0]?.content?.parts?.[0];
-      if (!part?.inlineData?.data) {
+      const parts = (data.candidates?.[0]?.content?.parts || []).filter((p: any) => p?.inlineData?.data);
+      if (parts.length === 0) {
         console.warn(`[Gemini TTS] Modelo ${model} retornou sem áudio inlineData`);
         continue;
       }
 
-      const base64Data = part.inlineData.data;
-      const mimeType = part.inlineData.mimeType || "audio/wav";
-      const rawBuffer = Buffer.from(base64Data, "base64");
+      const mimeType = parts[0].inlineData.mimeType || "audio/pcm";
+      const rawBuffer = Buffer.concat(parts.map((p: any) => Buffer.from(p.inlineData.data, "base64")));
 
       let finalWavBuffer: Buffer;
       if (mimeType.includes("wav")) {
         finalWavBuffer = rawBuffer;
       } else {
-        // Converte PCM L16 24kHz mono para WAV
-        finalWavBuffer = pcmToWav(rawBuffer, 24000, 1, 16);
+        // Converte PCM L16 24kHz mono para WAV com 0.25s de respiro final para não cortar a última sílaba
+        const silenceTail = Buffer.alloc(Math.round(24000 * 0.25) * 2);
+        finalWavBuffer = pcmToWav(Buffer.concat([rawBuffer, silenceTail]), 24000, 1, 16);
       }
 
       const publicDir = path.join(process.cwd(), "public", "audio");

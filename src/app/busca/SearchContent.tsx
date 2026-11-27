@@ -281,11 +281,6 @@ export default function SearchContent() {
                           mlPrice={item.mlPrice}
                           productName={item.name}
                           shopeeDirectUrl={item.affiliateLink || undefined}
-                          mlDirectUrl={
-                            item.mlLink && (item.mlLink.includes("/p/MLB") || item.mlLink.includes("produto.mercadolivre.com.br"))
-                              ? item.mlLink
-                              : undefined
-                          }
                         />
                       </div>
                     ) : (

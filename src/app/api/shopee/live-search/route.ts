@@ -44,20 +44,28 @@ export async function GET(request: NextRequest) {
         ? Math.round((1 - priceNum / originalPriceNum) * 100)
         : null);
 
-      // Preço e link do Mercado Livre para comparador instantâneo
-      const cleanTitle = (node.productName || "")
-        .replace(/^(kit \d+x?|par de|jogo de|mini|super|combo|promoção)\s+/i, "")
-        .split(/[-,|]/)[0]
+      // Preço e link do Mercado Livre para comparador instantâneo (palavras completas, sem cortar sílabas)
+      const cleanWords = (node.productName || "")
+        .replace(/\bprego\b/gi, "unha")
+        .replace(/[/\\|()[\]{}+]+/g, " ")
+        .replace(
+          /\b(envio imediato|pronta entrega|original|promoção|promocao|oferta|alta precisão|alta precisao|frete gratis|frete grátis)\b/gi,
+          " "
+        )
         .replace(/[^\w\sáéíóúâêîôûãõç]/gi, " ")
         .replace(/\s+/g, " ")
         .trim()
-        .slice(0, 48);
+        .split(" ")
+        .filter((w: string) => w.length >= 2 || /^\d+$/.test(w))
+        .slice(0, 7);
 
-      const mlSlug = cleanTitle
+      const mlSlug = cleanWords
+        .join(" ")
         .toLowerCase()
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-z0-9 ]/g, " ")
+        .trim()
         .replace(/\s+/g, "-")
         .replace(/^-+|-+$/g, "");
 

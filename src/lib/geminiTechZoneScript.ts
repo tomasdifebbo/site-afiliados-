@@ -86,13 +86,13 @@ Destaque sugerido por apelo e vendas: "${topSalesItem?.name}".
 Menor preço da lista: ${minPriceFormatted}.
 
 INSTRUÇÕES ESTRITAS:
-1. "intro": Uma abertura eletrizante de 10 a 15 segundos prendendo o público:
-   ("E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje garimpamos na Shopee os achadinhos mais úteis e surpreendentes que estão bombando em vendas... e o item número X você não vai acreditar no que ele faz! Fica até o final que tem de tudo a partir de apenas ${minPriceFormatted}!").
+1. "intro": Uma abertura eletrizante de 10 a 15 segundos prendendo o público pela UTILIDADE PRÁTICA (NÃO fale preços em reais na abertura):
+   ("E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje garimpamos na Shopee os achadinhos mais úteis e surpreendentes que estão bombando em vendas... e o item número X você não vai acreditar na praticidade que ele entrega! Fica até o final para conferir cada um deles!").
 2. "items": Para cada um dos ${products.length} produtos, gere:
    - "pos": número da posição (1 a ${products.length}).
    - "shortName": nome comercial sonoro e natural (3 a 5 palavras, sem códigos de modelo).
-   - "hook": frase de impacto ou transição direta chamando atenção para ele.
-   - "narration": texto falado completo daquele item (entre 35 e 55 palavras), explicando a utilidade real com entusiasmo e finalizando dizendo que o link oficial com desconto é o número [pos] na descrição. TEXTO PURO FALADO, sem rubricas!
+   - "hook": frase de impacto mostrando a ação/solução imediata do item.
+   - "narration": texto falado completo daquele item (entre 35 e 50 palavras), explicando o que o produto faz na prática com leveza e bom humor, SEM falar o valor em reais no áudio, e finalizando de forma discreta dizendo que o link oficial para conferir o preço atualizado é o número [pos] na descrição. TEXTO PURO FALADO, sem rubricas!
    - "isChampion": true apenas para o produto herói de maior destaque/curiosidade.
    - "isBestValue": true apenas para o achadinho mais econômico.
 3. "outro": Encerramento animado com CTA para se inscrever no canal "Achadinhos do Dia" e conferir todos os links na descrição em ordem.
@@ -237,9 +237,9 @@ Regras:
     }
   }
 
-  // Fallback imediato de alta qualidade
-  const hook = `Agora, na linha de ${categoryName}, dá uma olhada no ${shortName}!`;
-  const narration = `Esse é o ${shortName}, perfeito para quem procura praticidade e ótimo acabamento no dia a dia. Na Shopee ele já conta com ${salesHighlight} e nota ${ratingStr}. O preço promocional tá saindo por apenas ${priceSpoken}. O link oficial com garantia tá no número ${pos} da descrição!`;
+  // Fallback imediato de alta qualidade (sem preço falado no vídeo)
+  const hook = `Agora, na linha de ${categoryName}, dá uma olhada no que o ${shortName} faz!`;
+  const narration = `Esse é o ${shortName}, perfeito para quem procura praticidade e ótimo acabamento no dia a dia. Na Shopee ele já conta com ${salesHighlight} e nota ${ratingStr}. O link oficial para conferir o preço atualizado tá no número ${pos} da descrição!`;
 
   return {
     number: pos,
@@ -360,7 +360,7 @@ function buildSmartFallbackScript({
   const champName = topSalesItem?.name ? topSalesItem.name.split(" ").slice(0, 4).join(" ") : "produto campeão";
   const champSales = topSalesItem?.sales ? `mais de ${topSalesItem.sales} pessoas que já garantiram` : "milhares de pedidos";
 
-  const intro = `E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje garimpamos na Shopee os achadinhos mais incríveis e úteis que estão bombando de verdade. E tem de tudo: opções a partir de apenas ${minPriceFormatted}, até o item número ${champPos}, o famoso ${champName}, com ${champSales}! Segura aí porque a lista de hoje vale muito a pena. Bora conferir!`;
+  const intro = `E aí pessoal, sejam muito bem-vindos ao Achadinhos do Dia! Hoje garimpamos na Shopee os achadinhos mais incríveis e úteis que estão bombando de verdade. E segura aí porque o item número ${champPos}, o famoso ${champName}, já conta com ${champSales}! A seleção de hoje tá super prática. Bora conferir!`;
 
   const outro = `E aí, qual desses achadinhos você levaria pra casa hoje? Comenta aqui embaixo no Achadinhos do Dia! Não esquece de deixar o like e se inscrever no canal para não perder os próximos achadinhos. Todos os links oficiais estão organizados na descrição em ordem. Até a próxima!`;
 
@@ -368,16 +368,15 @@ function buildSmartFallbackScript({
     const pos = i + 1;
     const short = p.name.split(" ").slice(0, 4).join(" ");
     const isChamp = pos === champPos;
-    const priceStr = p.price ? `R$ ${p.price.toFixed(2).replace(".", ",")}` : "preço especial";
     const salesStr = p.sales ? `mais de ${p.sales} vendas` : "alta procura";
 
     return {
       pos,
       shortName: short,
-      hook: isChamp ? `E agora chegamos nele, o grande campeão da lista!` : `Dá uma olhada nessa solução incrível: o ${short}.`,
+      hook: isChamp ? `E agora chegamos nele, o grande campeão da lista!` : `Dá uma olhada nessa solução prática: o ${short}.`,
       narration: isChamp
-        ? `Chegamos ao grande destaque da Shopee: o ${short}! Esse produto viralizou por entregar uma praticidade absurda no dia a dia, acumulando nota máxima e ${salesStr}. Ele está saindo por apenas ${priceStr}. O link com desconto tá no número ${pos} da descrição!`
-        : `O próximo item da nossa lista é o ${short}. Ele resolve um problema super comum na rotina com muita facilidade. Na Shopee ele já conta com ${salesStr} e tá custando só ${priceStr}. O link oficial com todas as cores e opções é o número ${pos} na descrição.`,
+        ? `Chegamos ao grande destaque da Shopee: o ${short}! Esse produto viralizou por entregar uma praticidade absurda no dia a dia, acumulando nota máxima e ${salesStr}. O link para conferir o preço atualizado tá no número ${pos} da descrição!`
+        : `O próximo item da nossa lista é o ${short}. Ele resolve um problema super comum na rotina com muita facilidade e já conta com ${salesStr} na Shopee. O link oficial para ver o valor atualizado e todas as opções é o número ${pos} na descrição.`,
       isChampion: isChamp,
       isBestValue: false,
     };

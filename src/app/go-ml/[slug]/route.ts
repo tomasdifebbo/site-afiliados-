@@ -1,15 +1,23 @@
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
-import { buildMercadoLivreAffiliateUrl } from "@/lib/mercadolivre";
-import { resolveMercadoLivreWithAI } from "@/lib/mercadolivreAI";
+import {
+  buildMercadoLivreAffiliateUrl,
+  isStrictSameProduct,
+  verifyMercadoLivreProductInStock,
+} from "@/lib/mercadolivre";
+import {
+  buildMlCleanSearchUrl,
+  resolveMercadoLivreWithAI,
+  sanitizeQueryFallback,
+} from "@/lib/mercadolivreAI";
 
-/** Redireciona para o anúncio equivalente no Mercado Livre (com link de afiliado) e registra o clique. */
+/** Redireciona para o anúncio equivalente e comprovadamente em estoque no Mercado Livre (com link de afiliado) e registra o clique. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
 
   let product = await prisma.product.findUnique({
     where: { slug },
-    select: { id: true, name: true, price: true, mlLink: true, mlAffiliateLink: true },
+    select: { id: true, name: true, price: true, mlTitle: true, mlLink: true, mlAffiliateLink: true },
   });
 
   if (!product) {
@@ -24,35 +32,60 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             { name: { contains: decodedSlug } },
           ],
         },
-        select: { id: true, name: true, price: true, mlLink: true, mlAffiliateLink: true },
+        select: { id: true, name: true, price: true, mlTitle: true, mlLink: true, mlAffiliateLink: true },
       });
     } catch {}
   }
 
-  let targetUrl = product?.mlAffiliateLink || product?.mlLink;
-  const isDirectProduct = Boolean(
-    targetUrl && (targetUrl.includes("/p/MLB") || targetUrl.includes("produto.mercadolivre.com.br"))
-  );
+  const queryName = request.nextUrl.searchParams.get("q")?.trim();
+  const searchName = product?.name || queryName || decodeURIComponent(slug).replace(/[-_]+/g, " ").trim();
 
-  // Se não temos o link direto auditado do produto (ou se ainda apontava para lista genérica),
-  // executa a Análise com IA Gemini para identificar o produto real e casar com precisão cirúrgica
-  if (!isDirectProduct) {
-    const queryName = request.nextUrl.searchParams.get("q")?.trim();
-    const searchName = product?.name || queryName || decodeURIComponent(slug).replace(/[-_]+/g, " ").trim();
+  let targetUrl = product?.mlAffiliateLink || product?.mlLink;
+  let isVerifiedDirectProduct = false;
+
+  // Se o banco já tinha um link manual de afiliado (/sec/ ou produto.mercadolivre.com.br), mantém;
+  // se era um link de catálogo (/p/MLB...), verifica se realmente está em estoque e se é o mesmo produto!
+  if (targetUrl) {
+    if (product?.mlAffiliateLink && product.mlAffiliateLink.startsWith("http")) {
+      isVerifiedDirectProduct = true;
+    } else if (targetUrl.includes("produto.mercadolivre.com.br")) {
+      isVerifiedDirectProduct = true;
+    } else if (targetUrl.includes("/p/MLB")) {
+      const [inStock, sameProd] = await Promise.all([
+        verifyMercadoLivreProductInStock(targetUrl),
+        Promise.resolve(!product?.mlTitle || isStrictSameProduct(searchName, product.mlTitle)),
+      ]);
+      if (inStock && sameProd) {
+        isVerifiedDirectProduct = true;
+      } else {
+        targetUrl = null;
+      }
+    }
+  }
+
+  // Se não temos um link direto auditado e com estoque ativo comprovado,
+  // executa a resolução com IA + filtro estrito de estoque e equivalência
+  if (!isVerifiedDirectProduct) {
     try {
       const aiResult = await resolveMercadoLivreWithAI(searchName, product?.price);
       if (aiResult?.url) {
         targetUrl = aiResult.url;
-        // Se a IA encontrou o produto direto exato, grava no banco para cliques futuros instantâneos
-        if (product && aiResult.type === "direct_product") {
+        if (product) {
           prisma.product
             .update({
               where: { id: product.id },
-              data: {
-                mlLink: aiResult.url,
-                mlItemId: aiResult.matchedId,
-                mlTitle: aiResult.matchedTitle,
-              },
+              data:
+                aiResult.type === "direct_product"
+                  ? {
+                      mlLink: aiResult.url,
+                      mlItemId: aiResult.matchedId,
+                      mlTitle: aiResult.matchedTitle,
+                    }
+                  : {
+                      mlLink: aiResult.url,
+                      mlItemId: null,
+                      mlTitle: sanitizeQueryFallback(product.name).slice(0, 60),
+                    },
             })
             .catch(() => {});
         }
@@ -62,13 +95,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
   }
 
-  // Fallback seguro caso tudo falhe
+  // Fallback seguro caso tudo falhe (sem truncar palavras ao meio)
   if (!targetUrl) {
-    const cleanQuery = (product?.name || slug)
-      .replace(/^(kit \d+x?|par de|jogo de|mini|super)\s+/i, "")
-      .replace(/[-_]+/g, " ")
-      .trim();
-    targetUrl = `https://lista.mercadolivre.com.br/${encodeURIComponent(cleanQuery)}`;
+    targetUrl = buildMlCleanSearchUrl(sanitizeQueryFallback(searchName));
   }
 
   const origin = request.nextUrl.searchParams.get("origin") || "direct";

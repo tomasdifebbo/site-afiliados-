@@ -17,14 +17,14 @@ function generateDarkScript(product: { name: string; price?: number | null; cate
   const shortName = name.replace(/^(kit \d+x?|par de|jogo de|mini|super)\s+/i, "").split(/[-,|]/)[0].trim().slice(0, 45);
 
   const hooks = [
-    `Sabe quando você quer praticidade e economia sem complicação? Dá uma olhada nesse achadinho de ${cat}:`,
-    `Se você gosta de encontrar coisas úteis que facilitam a rotina em casa, veja só o que encontramos:`,
-    `Para quem procura um bom custo-benefício com utilidade de verdade no dia a dia, essa descoberta é ideal:`,
-    `Quer deixar o seu espaço mais organizado e moderno sem gastar muito? Veja essa opção:`,
+    `Olha na prática o que esse achadinho de ${cat} faz para facilitar o dia a dia:`,
+    `Veja como esse item resolve uma tarefa comum em casa em poucos segundos:`,
+    `Para quem busca praticidade real na rotina, olha como funciona:`,
+    `Repara na facilidade de uso e no resultado imediato desse achadinho:`,
   ];
   const hook = hooks[Math.floor(Math.random() * hooks.length)];
 
-  const script = `${hook} é o ${shortName}. Ele se destaca pela versatilidade e acabamento, perfeito para quem quer conforto e funcionalidade. No anúncio oficial da Shopee, o preço confirmado é de ${priceFormatted}. Dá uma conferida nas fotos e avaliações completas no link oficial. Este conteúdo contém indicação de afiliado. O link com a oferta está no primeiro comentário e na bio!`;
+  const script = `${hook} é o ${shortName}. Ele se destaca pela versatilidade e acabamento, perfeito para quem quer conforto e funcionalidade sem complicação. Dá uma conferida no valor atualizado, fotos e avaliações completas no link oficial que está no primeiro comentário e na bio!`;
 
   const caption = `✨ Achadinho Shopee: ${shortName}!
 🔥 Preço verificado: ${priceFormatted}
