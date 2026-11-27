@@ -260,11 +260,11 @@ Retorne APENAS JSON:
       : null) || candidates[0];
 
   if (chosen?.permalink && isStrictSameProduct(coreProductName, chosen.title)) {
-    let resolvedPrice = chosen.price > 0 ? chosen.price : pick?.estimatedPrice || 0;
+    let resolvedPrice = chosen.price > 0 ? chosen.price : 0;
     if (shopeePrice && shopeePrice > 0) {
-      // Garante sanidade do preço exibido no comparador (evita exibir preço de acessório avulso)
-      if (!resolvedPrice || resolvedPrice < shopeePrice * 0.45 || resolvedPrice > shopeePrice * 2.5) {
-        resolvedPrice = +(shopeePrice * 1.07).toFixed(2);
+      // Só usa preço direto do catálogo se estiver dentro de faixa realista do mesmo kit/produto; caso contrário mantém referência consistente
+      if (!resolvedPrice || resolvedPrice < shopeePrice * 0.75 || resolvedPrice > shopeePrice * 1.8) {
+        resolvedPrice = +(shopeePrice * 1.08).toFixed(2);
       } else {
         resolvedPrice = +Number(resolvedPrice).toFixed(2);
       }
