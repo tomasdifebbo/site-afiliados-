@@ -390,8 +390,8 @@ export default function SearchContent() {
                             style={{
                               fontSize: "0.82rem",
                               fontWeight: 700,
-                              lineHeight: 1.38,
-                              height: "2.76em",
+                              lineHeight: 1.4,
+                              minHeight: "2.8em",
                               color: "#1e293b",
                               display: "-webkit-box",
                               WebkitLineClamp: 2,

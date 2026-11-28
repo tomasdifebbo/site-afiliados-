@@ -7,7 +7,7 @@ export interface SearchClassification {
 }
 
 const ACCESSORY_RE =
-  /\b(pel[ií]cula|capa|capinha|case|bag|bolsa|mochila|thumb\s*grip|grip|adesivo|skin|suporte|dock|base|carregador|cabo|fonte|adaptador|volante|borracha|protetor|tecla|bot[aã]o|al[cç]a|strap|stylus|caneta|limpeza|kit\s+acess[oó]rios|acess[oó]rio|joy[-\s]?con\s+grip|controle\s+compat[ií]vel|carca[cç]a|tampa|vidro\s+temperado|organizador|stand|porta\s+jogos|porta\s+cartucho|cart[oõ]es\s+de\s+jogo|fitness\s+ring|ring\s+fit|m[aã]o\s+rob[oô])\b/i;
+  /\b(pel[ií]cula|capa|capinha|case|bag|bolsa|mochila|thumb\s*grip|grip|adesivo|skin|suporte|dock|base|carregador|cabo|fonte|adaptador|volante|borracha|protetor|tecla|bot[aã]o|al[cç]a|strap|stylus|caneta|limpeza|kit\s+acess[oó]rios|acess[oó]rio|joy[-\s]?con\s+grip|controle|controlador|controller|gamepad|joystick|carca[cç]a|tampa|vidro\s+temperado|organizador|stand|porta\s+jogos|porta\s+cartucho|cart[oõ]es\s+de\s+jogo|fitness\s+ring|ring\s+fit|m[aã]o\s+rob[oô]|placa|quadro|decorativ[oa])\b/i;
 
 const MAIN_DEVICE_RE =
   /\b(console|aparelho|oled|lite|v2|switch\s+2|playstation\s*5|ps5|ps4|xbox\s+series|steam\s+deck|rog\s+ally|smartphone|celular|notebook|tablet|smartwatch|televis[aã]o|smart\s*tv|monitor|air\s*fryer|geladeira|aspirador)\b/i;
