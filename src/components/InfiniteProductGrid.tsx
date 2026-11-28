@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { ShoppingBag, Loader2, RefreshCw, Sparkles, Flame, Star, Tag, AlertCircle } from "lucide-react";
 import PriceCompare from "./PriceCompare";
+import { detectProductCondition } from "@/lib/productCondition";
 
 export interface ProductItem {
   id: string;
@@ -15,6 +16,7 @@ export interface ProductItem {
   ratingStar?: number | null;
   mlPrice?: number | null;
   mlLink?: string | null;
+  mlCheckedAt?: string | null;
   category?: {
     name: string;
     slug: string;
@@ -339,6 +341,19 @@ export default function InfiniteProductGrid({
                 </a>
               </h3>
 
+              {(() => {
+                const cond = detectProductCondition(product.name);
+                if (!cond.label) return null;
+                return (
+                  <div
+                    className={`pc-condition-badge pc-condition-${cond.type}`}
+                    title={cond.warning || cond.label}
+                  >
+                    {cond.label}
+                  </div>
+                );
+              })()}
+
               {/* Volume de Vendas 🔥 */}
               {product.sales ? (
                 <div
@@ -365,7 +380,8 @@ export default function InfiniteProductGrid({
                   slug={product.slug}
                   origin={categorySlug || "grid"}
                   shopeePrice={product.price}
-                  mlPrice={product.mlPrice && product.mlPrice > 0 ? product.mlPrice : Number((product.price * 1.08).toFixed(2))}
+                  mlPrice={product.mlPrice ?? null}
+                  mlCheckedAt={product.mlCheckedAt || null}
                   mlDirectUrl={product.mlLink || undefined}
                   productName={product.name}
                 />

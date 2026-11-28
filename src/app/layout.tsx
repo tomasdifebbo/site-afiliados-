@@ -53,7 +53,7 @@ export default function RootLayout({
               />
               <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
                 <h1 className="header-logo-text" style={{ fontFamily: 'var(--font-outfit)', fontSize: '1.45rem', fontWeight: 900, color: 'hsl(var(--secondary))', margin: 0, letterSpacing: '-0.02em' }}>
-                  Achadinhos<span style={{ color: 'hsl(var(--primary))' }}>doDia</span>
+                  Achadinhos <span style={{ color: 'hsl(var(--primary))' }}>do Dia</span>
                 </h1>
                 <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Ofertas Incríveis

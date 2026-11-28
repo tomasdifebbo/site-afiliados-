@@ -7,7 +7,8 @@ interface PriceCompareProps {
   slug: string;
   origin: string;
   shopeePrice: number;
-  mlPrice: number;
+  mlPrice?: number | null;
+  mlCheckedAt?: string | null;
   size?: "card" | "large";
   shopeeDirectUrl?: string;
   mlDirectUrl?: string;
@@ -20,7 +21,7 @@ let activeWorkers = 0;
 const MAX_CONCURRENT_BG = 2;
 const resolvedClientCache = new Map<
   string,
-  { price?: number | null; matchedId?: string | null; url?: string | null; type?: string }
+  { price?: number | null; matchedId?: string | null; url?: string | null; type?: string; checkedAt?: string | null }
 >();
 
 function enqueueBgTask(task: () => Promise<void>) {
@@ -40,18 +41,34 @@ function pumpQueue() {
   }
 }
 
-/** Dois botões lado a lado (Shopee x Mercado Livre) com selo "Mais barato" no menor preço. */
+function formatCheckedAt(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm} ${hh}:${min}`;
+}
+
+/** Dois botões lado a lado (Shopee x Mercado Livre) com selo "Mais barato" quando ambos têm preço real. */
 export default function PriceCompare({
   slug,
   origin,
   shopeePrice,
-  mlPrice,
+  mlPrice = null,
+  mlCheckedAt = null,
   size = "card",
   shopeeDirectUrl,
   mlDirectUrl,
   productName,
 }: PriceCompareProps) {
-  const [currentMlPrice, setCurrentMlPrice] = useState<number>(mlPrice);
+  const [currentMlPrice, setCurrentMlPrice] = useState<number | null>(
+    mlPrice && mlPrice > 0 ? mlPrice : null
+  );
+  const [checkedAt, setCheckedAt] = useState<string | null>(mlCheckedAt);
+  const [resolving, setResolving] = useState<boolean>(false);
   const [matchedMlbId, setMatchedMlbId] = useState<string | null>(() => {
     const m = (mlDirectUrl || "").match(/MLB\d{6,12}/);
     return m ? m[0] : null;
@@ -65,8 +82,12 @@ export default function PriceCompare({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setCurrentMlPrice(mlPrice);
+    setCurrentMlPrice(mlPrice && mlPrice > 0 ? mlPrice : null);
   }, [mlPrice]);
+
+  useEffect(() => {
+    if (mlCheckedAt) setCheckedAt(mlCheckedAt);
+  }, [mlCheckedAt]);
 
   useEffect(() => {
     if (!slug) return;
@@ -76,6 +97,7 @@ export default function PriceCompare({
       if (cached.price && cached.price > 0) setCurrentMlPrice(cached.price);
       if (cached.matchedId) setMatchedMlbId(cached.matchedId);
       if (cached.url && cached.type === "direct_product") setVerifiedDirectUrl(cached.url);
+      if (cached.checkedAt) setCheckedAt(cached.checkedAt);
       return;
     }
 
@@ -85,6 +107,7 @@ export default function PriceCompare({
     const triggerResolve = () => {
       if (triggered || cancelled) return;
       triggered = true;
+      setResolving(true);
 
       enqueueBgTask(async () => {
         if (cancelled) return;
@@ -105,6 +128,7 @@ export default function PriceCompare({
             matchedId: data.matchedId,
             url: data.url,
             type: data.type,
+            checkedAt: data.checkedAt || new Date().toISOString(),
           });
 
           if (!cancelled) {
@@ -117,9 +141,12 @@ export default function PriceCompare({
             if (data.url && data.type === "direct_product") {
               setVerifiedDirectUrl(data.url);
             }
+            setCheckedAt(data.checkedAt || new Date().toISOString());
           }
         } catch {
           // Mantém valores iniciais em caso de falha de rede
+        } finally {
+          if (!cancelled) setResolving(false);
         }
       });
     };
@@ -148,17 +175,23 @@ export default function PriceCompare({
     }
   }, [slug, productName, shopeePrice]);
 
-  const effectiveMlPrice = currentMlPrice > 0 ? currentMlPrice : mlPrice;
-  const shopeeCheaper = shopeePrice <= effectiveMlPrice;
-  const diff = Math.abs(shopeePrice - effectiveMlPrice);
-  const pct = Math.round((diff / Math.max(shopeePrice, effectiveMlPrice)) * 100);
+  const effectiveMlPrice = currentMlPrice && currentMlPrice > 0 ? currentMlPrice : null;
+  const hasComparableMlPrice = effectiveMlPrice !== null;
+  const shopeeCheaper = hasComparableMlPrice ? shopeePrice <= effectiveMlPrice : false;
+  const diff = hasComparableMlPrice ? Math.abs(shopeePrice - effectiveMlPrice) : 0;
+  const pct = hasComparableMlPrice
+    ? Math.round((diff / Math.max(shopeePrice, effectiveMlPrice)) * 100)
+    : 0;
 
   const shopeeHref = shopeeDirectUrl || `/go/${slug}?origin=${origin}`;
 
   const mlParams = new URLSearchParams({ origin });
   if (productName) mlParams.set("q", productName);
   if (matchedMlbId) mlParams.set("mlb", matchedMlbId);
-  const mlHref = verifiedDirectUrl && origin === "search" ? verifiedDirectUrl : `/go-ml/${slug}?${mlParams.toString()}`;
+  const mlHref =
+    verifiedDirectUrl && origin === "search" ? verifiedDirectUrl : `/go-ml/${slug}?${mlParams.toString()}`;
+
+  const checkedLabel = formatCheckedAt(checkedAt);
 
   return (
     <div ref={containerRef} className={`price-compare ${size === "large" ? "price-compare-lg" : ""}`}>
@@ -166,10 +199,10 @@ export default function PriceCompare({
         href={shopeeHref}
         target="_blank"
         rel="noopener noreferrer"
-        className={`pc-option pc-shopee ${shopeeCheaper ? "pc-best" : ""}`}
+        className={`pc-option pc-shopee ${!hasComparableMlPrice || shopeeCheaper ? "pc-best" : ""}`}
         title="Ver oferta na Shopee"
       >
-        {shopeeCheaper && <span className="pc-badge">Mais barato</span>}
+        {hasComparableMlPrice && shopeeCheaper && <span className="pc-badge">Mais barato</span>}
         <span className="pc-store">Shopee</span>
         <span className="pc-price">R$ {formatBRLValue(shopeePrice)}</span>
       </a>
@@ -177,16 +210,29 @@ export default function PriceCompare({
         href={mlHref}
         target="_blank"
         rel="noopener noreferrer"
-        className={`pc-option pc-ml ${!shopeeCheaper ? "pc-best" : ""}`}
+        className={`pc-option pc-ml ${hasComparableMlPrice && !shopeeCheaper ? "pc-best" : ""}`}
         title="Ver oferta no Mercado Livre"
       >
-        {!shopeeCheaper && <span className="pc-badge">Mais barato</span>}
+        {hasComparableMlPrice && !shopeeCheaper && <span className="pc-badge">Mais barato</span>}
         <span className="pc-store">Mercado Livre</span>
-        <span className="pc-price">R$ {formatBRLValue(effectiveMlPrice)}</span>
+        <span className="pc-price">
+          {hasComparableMlPrice
+            ? `R$ ${formatBRLValue(effectiveMlPrice)}`
+            : resolving
+              ? "Buscando..."
+              : "Ver preço"}
+        </span>
       </a>
-      {diff >= 0.5 && (
+      {hasComparableMlPrice && diff >= 0.5 ? (
         <div className="pc-saving">
           Economize R$ {formatBRLValue(diff)} ({pct}%) {shopeeCheaper ? "na Shopee" : "no Mercado Livre"}
+          {checkedLabel ? <span className="pc-checked"> · Verif. {checkedLabel}</span> : null}
+        </div>
+      ) : (
+        <div className="pc-saving pc-saving-neutral">
+          {matchedMlbId
+            ? `Anúncio verificado no ML${checkedLabel ? ` (${checkedLabel})` : ""}`
+            : "Clique no ML para conferir o preço atual"}
         </div>
       )}
     </div>

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ShoppingBag, CheckCircle2, Share2, ArrowLeft, Star, Flame, Tag, ShieldCheck } from "lucide-react";
 import { Metadata } from "next";
 import PriceCompare from "@/components/PriceCompare";
+import { detectProductCondition } from "@/lib/productCondition";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -99,6 +100,23 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
             </div>
           </div>
 
+          {(() => {
+            const cond = detectProductCondition(product.name);
+            if (!cond.label) return null;
+            return (
+              <div style={{ marginBottom: "1rem" }}>
+                <span className={`pc-condition-badge pc-condition-${cond.type}`}>
+                  {cond.label}
+                </span>
+                {cond.warning ? (
+                  <p style={{ fontSize: "0.82rem", color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "10px", padding: "0.65rem 0.85rem", marginTop: "0.5rem" }}>
+                    {cond.warning}
+                  </p>
+                ) : null}
+              </div>
+            );
+          })()}
+
           {product.price && product.price > 0 ? (
             <div style={{ marginBottom: '0.8rem' }}>
               <div style={{ fontWeight: 800, marginBottom: '0.5rem' }}>Compare antes de comprar:</div>
@@ -106,7 +124,8 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
                 slug={product.slug}
                 origin="product_page"
                 shopeePrice={product.price}
-                mlPrice={product.mlPrice && product.mlPrice > 0 ? product.mlPrice : Number((product.price * 1.08).toFixed(2))}
+                mlPrice={product.mlPrice ?? null}
+                mlCheckedAt={product.mlCheckedAt ? product.mlCheckedAt.toISOString() : null}
                 mlDirectUrl={product.mlAffiliateLink || product.mlLink || undefined}
                 productName={product.name}
                 size="large"

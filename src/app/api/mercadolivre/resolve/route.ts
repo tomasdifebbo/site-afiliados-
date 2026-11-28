@@ -82,7 +82,8 @@ export async function GET(request: NextRequest) {
         url: buildMercadoLivreAffiliateUrl(existingUrl, product?.mlAffiliateLink),
         matchedId: product?.mlItemId || mlbMatch?.[0] || null,
         matchedTitle: product?.mlTitle || searchName,
-        price: product?.mlPrice || (shopeePrice ? +(shopeePrice * 1.07).toFixed(2) : null),
+        price: product?.mlPrice && product.mlPrice > 0 ? product.mlPrice : null,
+        checkedAt: new Date().toISOString(),
       });
     }
   }
@@ -90,9 +91,12 @@ export async function GET(request: NextRequest) {
   // Resolve em segundo plano via IA + Catálogo verificado em estoque + Best Sellers da categoria
   const aiResult = await resolveMercadoLivreWithAI(searchName, shopeePrice);
   const resolvedPrice =
-    aiResult.matchedPrice ||
-    product?.mlPrice ||
-    (shopeePrice && shopeePrice > 0 ? +(shopeePrice * 1.07).toFixed(2) : null);
+    aiResult.matchedPrice && aiResult.matchedPrice > 0
+      ? aiResult.matchedPrice
+      : product?.mlPrice && product.mlPrice > 0
+      ? product.mlPrice
+      : null;
+  const checkedAt = new Date();
 
   if (product && aiResult.url) {
     await prisma.product
@@ -105,13 +109,13 @@ export async function GET(request: NextRequest) {
                 mlItemId: aiResult.matchedId || null,
                 mlTitle: aiResult.matchedTitle || null,
                 mlPrice: resolvedPrice ?? product.mlPrice,
-                mlCheckedAt: new Date(),
+                mlCheckedAt: checkedAt,
               }
             : {
                 mlLink: aiResult.url,
                 mlItemId: null,
                 mlPrice: resolvedPrice ?? product.mlPrice,
-                mlCheckedAt: new Date(),
+                mlCheckedAt: checkedAt,
               },
       })
       .catch(() => {});
@@ -124,5 +128,6 @@ export async function GET(request: NextRequest) {
     matchedId: aiResult.matchedId || null,
     matchedTitle: aiResult.matchedTitle || null,
     price: resolvedPrice,
+    checkedAt: checkedAt.toISOString(),
   });
 }

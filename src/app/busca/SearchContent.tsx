@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { ShoppingBag, Star, Loader2, ExternalLink, ChevronDown, CheckCircle2 } from "lucide-react";
 import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
 import PriceCompare from "@/components/PriceCompare";
+import { detectProductCondition } from "@/lib/productCondition";
+import { classifySearchProduct, SearchProductGroup } from "@/lib/searchRelevance";
 
 interface LiveShopeeProduct {
   id: string;
@@ -18,9 +20,12 @@ interface LiveShopeeProduct {
   affiliateLink: string;
   mlPrice?: number | null;
   mlLink?: string | null;
+  mlCheckedAt?: string | null;
   sales: number;
   ratingStar: number;
   shopName: string;
+  productGroup?: SearchProductGroup;
+  relevanceScore?: number;
 }
 
 function toSafeUrlSlug(text: string, fallbackId?: string): string {
@@ -44,6 +49,9 @@ export default function SearchContent() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(true);
+  const [groupFilter, setGroupFilter] = useState<"all" | "main" | "accessory">("all");
+  const [hideModifiedOrUsed, setHideModifiedOrUsed] = useState(false);
+  const [sortBy, setSortBy] = useState<"relevance" | "price_asc" | "sales">("relevance");
 
   const observerRef = useRef<HTMLDivElement | null>(null);
 
@@ -199,91 +207,207 @@ export default function SearchContent() {
           </div>
         )}
 
-        {/* Grid de Produtos */}
-        {!loadingInitial && products.length > 0 && (
-          <div className="product-grid">
-            {products.map((item) => {
-              const salesStr = item.sales >= 1000 ? `${(item.sales / 1000).toFixed(1)} mil` : String(item.sales);
-              return (
-                <div
-                  key={item.id}
-                  className="product-card"
-                  style={{
-                    backgroundColor: "#fff",
-                    borderRadius: "12px",
-                    overflow: "hidden",
-                    border: "1px solid #e2e8f0",
-                    display: "flex",
-                    flexDirection: "column",
-                    boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
-                  }}
-                >
-                  {/* Foto do Produto */}
-                  <div style={{ position: "relative", width: "100%", aspectRatio: "1/1", backgroundColor: "#f8fafc", overflow: "hidden" }}>
-                    <img
-                      src={item.imageUrl}
-                      alt={item.name}
-                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                      loading="lazy"
-                    />
+        {/* Filtros Rápidos de Relevância & Condição */}
+        {!loadingInitial && products.length > 0 && (() => {
+          const classified = products.map((item) => {
+            const rel = classifySearchProduct(item.name, q, item.price, item.sales);
+            const cond = detectProductCondition(item.name);
+            return {
+              ...item,
+              _group: item.productGroup || rel.group,
+              _score: item.relevanceScore ?? rel.relevanceScore,
+              _cond: cond,
+            };
+          });
 
-                    {/* Badge Desconto */}
-                    {item.discountRate && item.discountRate > 0 && (
-                      <span className="product-card-badge-right" style={{ background: "#FF5722", color: "#fff", fontWeight: 800 }}>
-                        -{item.discountRate}%
-                      </span>
-                    )}
+          const mainCount = classified.filter((p) => p._group === "main").length;
+          const accCount = classified.filter((p) => p._group === "accessory").length;
 
-                    <span className="product-card-badge-left" style={{ background: "rgba(0,0,0,0.6)", color: "#fff", fontSize: "0.7rem", fontWeight: 700 }}>
-                      Shopee Oficial
-                    </span>
-                  </div>
+          const visibleProducts = classified
+            .filter((p) => (groupFilter === "all" ? true : p._group === groupFilter))
+            .filter((p) =>
+              hideModifiedOrUsed ? p._cond.type !== "unlocked" && p._cond.type !== "used" : true
+            )
+            .sort((a, b) => {
+              if (sortBy === "price_asc") return (a.price || 0) - (b.price || 0);
+              if (sortBy === "sales") return (b.sales || 0) - (a.sales || 0);
+              return b._score - a._score;
+            });
 
-                  {/* Detalhes */}
-                  <div className="product-card-body" style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                    <div>
-                      {/* Vendas e Avaliação */}
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.72rem", color: "#64748b", marginBottom: "6px" }}>
-                        <span style={{ display: "inline-flex", alignItems: "center", color: "#f59e0b", fontWeight: 700 }}>
-                          <Star size={11} fill="#f59e0b" style={{ marginRight: "2px" }} />
-                          {item.ratingStar.toFixed(1)}
-                        </span>
-                        {item.sales > 0 && <span>• {salesStr} vendidos</span>}
-                      </div>
-
-                      {/* Nome */}
-                      <h3
-                        className="product-card-title"
-                        title={item.name}
+          return (
+            <>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "10px",
+                  marginBottom: "1rem",
+                  background: "#fff",
+                  padding: "0.75rem 1rem",
+                  borderRadius: "12px",
+                  border: "1px solid #e2e8f0",
+                }}
+              >
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  {[
+                    { id: "all" as const, label: `Todos (${classified.length})` },
+                    { id: "main" as const, label: `Principais / Aparelhos (${mainCount})` },
+                    { id: "accessory" as const, label: `Acessórios & Proteção (${accCount})` },
+                  ].map((tab) => {
+                    const active = groupFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setGroupFilter(tab.id)}
                         style={{
-                          fontSize: "0.82rem",
+                          padding: "6px 12px",
+                          borderRadius: "999px",
+                          fontSize: "0.78rem",
                           fontWeight: 700,
-                          lineHeight: 1.4,
-                          color: "#1e293b",
-                          display: "-webkit-box",
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: "vertical",
-                          overflow: "hidden",
-                          marginBottom: "8px",
+                          border: active ? "1px solid #FF5722" : "1px solid #cbd5e1",
+                          background: active ? "#fff4f1" : "#f8fafc",
+                          color: active ? "#ea580c" : "#334155",
+                          cursor: "pointer",
                         }}
                       >
-                        {item.name}
-                      </h3>
-                    </div>
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
 
-                    {/* Preço e Comparador / Botão */}
-                    {item.price > 0 ? (
-                      <div style={{ marginTop: "auto", paddingTop: "0.5rem" }}>
-                        <PriceCompare
-                          slug={item.slug || toSafeUrlSlug(item.name, item.itemId || item.id)}
-                          origin="search"
-                          shopeePrice={item.price}
-                          mlPrice={item.mlPrice && item.mlPrice > 0 ? item.mlPrice : Number((item.price * 1.08).toFixed(2))}
-                          productName={item.name}
-                          shopeeDirectUrl={item.affiliateLink || undefined}
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontSize: "0.78rem",
+                      fontWeight: 600,
+                      color: "#334155",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={hideModifiedOrUsed}
+                      onChange={(e) => setHideModifiedOrUsed(e.target.checked)}
+                    />
+                    Ocultar desbloqueados/usados
+                  </label>
+
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as "relevance" | "price_asc" | "sales")}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      fontSize: "0.78rem",
+                      fontWeight: 600,
+                      color: "#1e293b",
+                      background: "#fff",
+                    }}
+                  >
+                    <option value="relevance">Ordenar: Relevância</option>
+                    <option value="price_asc">Menor Preço</option>
+                    <option value="sales">Mais Vendidos</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="product-grid">
+                {visibleProducts.map((item) => {
+                  const salesStr = item.sales >= 1000 ? `${(item.sales / 1000).toFixed(1)} mil` : String(item.sales);
+                  return (
+                    <div
+                      key={item.id}
+                      className="product-card"
+                      style={{
+                        backgroundColor: "#fff",
+                        borderRadius: "12px",
+                        overflow: "hidden",
+                        border: "1px solid #e2e8f0",
+                        display: "flex",
+                        flexDirection: "column",
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
+                      }}
+                    >
+                      {/* Foto do Produto (limpa, sem excesso de selos) */}
+                      <div style={{ position: "relative", width: "100%", aspectRatio: "1/1", backgroundColor: "#f8fafc", overflow: "hidden" }}>
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                          loading="lazy"
                         />
+
+                        {item.discountRate && item.discountRate > 0 && (
+                          <span className="product-card-badge-right" style={{ background: "#FF5722", color: "#fff", fontWeight: 800 }}>
+                            -{item.discountRate}%
+                          </span>
+                        )}
                       </div>
-                    ) : (
+
+                      {/* Detalhes */}
+                      <div className="product-card-body" style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                        <div>
+                          {/* Vendas e Avaliação */}
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.72rem", color: "#64748b", marginBottom: "6px" }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", color: "#f59e0b", fontWeight: 700 }}>
+                              <Star size={11} fill="#f59e0b" style={{ marginRight: "2px" }} />
+                              {item.ratingStar.toFixed(1)}
+                            </span>
+                            {item.sales > 0 && <span>• {salesStr} vendidos</span>}
+                          </div>
+
+                          {/* Nome padronizado em até 2 linhas */}
+                          <h3
+                            className="product-card-title"
+                            title={item.name}
+                            style={{
+                              fontSize: "0.82rem",
+                              fontWeight: 700,
+                              lineHeight: 1.38,
+                              minHeight: "2.76em",
+                              color: "#1e293b",
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden",
+                              marginBottom: "6px",
+                            }}
+                          >
+                            {item.name}
+                          </h3>
+
+                          {item._cond.label && (
+                            <div
+                              className={`pc-condition-badge pc-condition-${item._cond.type}`}
+                              title={item._cond.warning || item._cond.label}
+                            >
+                              {item._cond.label}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Preço e Comparador / Botão */}
+                        {item.price > 0 ? (
+                          <div style={{ marginTop: "auto", paddingTop: "0.5rem" }}>
+                            <PriceCompare
+                              slug={item.slug || toSafeUrlSlug(item.name, item.itemId || item.id)}
+                              origin="search"
+                              shopeePrice={item.price}
+                              mlPrice={item.mlPrice ?? null}
+                              mlCheckedAt={item.mlCheckedAt || null}
+                              productName={item.name}
+                              shopeeDirectUrl={item.affiliateLink || undefined}
+                            />
+                          </div>
+                        ) : (
                     <div className="product-card-bottom" style={{ marginTop: "auto" }}>
                       <div className="product-card-price-block">
                         <div className="product-card-price-header">
@@ -341,7 +465,9 @@ export default function SearchContent() {
               );
             })}
           </div>
-        )}
+          </>
+          );
+        })()}
 
         {/* Loading Mais Produtos (Infinite Scroll) */}
         {loadingMore && (

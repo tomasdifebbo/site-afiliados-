@@ -22,7 +22,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           />
           <div>
             <div style={{ fontFamily: 'var(--font-outfit)', fontWeight: 800, fontSize: '1.05rem', color: '#0f172a' }}>
-              Achadinhos<span style={{ color: 'hsl(var(--primary))' }}>doDia</span>
+              Achadinhos <span style={{ color: 'hsl(var(--primary))' }}>do Dia</span>
             </div>
             <div style={{ fontSize: '0.65rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Painel Oficial</div>
           </div>
