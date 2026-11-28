@@ -8,7 +8,6 @@ import PriceCompare from "@/components/PriceCompare";
 import { detectProductCondition } from "@/lib/productCondition";
 import {
   classifySearchProduct,
-  deduplicateSearchResults,
   formatCleanProductTitle,
   SearchProductGroup,
 } from "@/lib/searchRelevance";
@@ -233,15 +232,17 @@ export default function SearchContent() {
             .filter((p) => (groupFilter === "all" ? true : p._group === groupFilter))
             .filter((p) =>
               hideModifiedOrUsed ? p._cond.type !== "unlocked" && p._cond.type !== "used" : true
-            )
-            .sort((a, b) => {
-              if (sortBy === "price_asc") return (a.price || 0) - (b.price || 0);
-              if (sortBy === "sales") return (b.sales || 0) - (a.sales || 0);
-              return b._score - a._score;
-            });
+            );
 
+          // Mantém a ordem de chegada (cada página já vem ordenada e deduplicada pela API)
+          // para que novos itens na rolagem infinita sempre entrem ABAIXO, sem empurrar a lista para cima.
           const visibleProducts =
-            sortBy === "relevance" ? deduplicateSearchResults(filteredList) : filteredList;
+            sortBy === "relevance"
+              ? filteredList
+              : [...filteredList].sort((a, b) => {
+                  if (sortBy === "price_asc") return (a.price || 0) - (b.price || 0);
+                  return (b.sales || 0) - (a.sales || 0);
+                });
 
           return (
             <>
