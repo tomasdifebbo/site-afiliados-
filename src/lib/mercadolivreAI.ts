@@ -220,8 +220,7 @@ Retorne APENAS JSON:
   const remainingMs = DEADLINE_MS - (Date.now() - startedAt);
   if (remainingMs < 1200) {
     const first = candidates[0];
-    const fallbackPrice =
-      first.price > 0 ? first.price : shopeePrice && shopeePrice > 0 ? +(shopeePrice * 1.08).toFixed(2) : undefined;
+    const fallbackPrice = first.price > 0 ? +Number(first.price).toFixed(2) : undefined;
     return {
       url: first.permalink,
       type: "direct_product",
@@ -260,13 +259,11 @@ Retorne APENAS JSON:
       : null) || candidates[0];
 
   if (chosen?.permalink && isStrictSameProduct(coreProductName, chosen.title)) {
-    let resolvedPrice = chosen.price > 0 ? chosen.price : 0;
-    if (shopeePrice && shopeePrice > 0) {
-      // Só usa preço direto do catálogo se estiver dentro de faixa realista do mesmo kit/produto; caso contrário mantém referência consistente
-      if (!resolvedPrice || resolvedPrice < shopeePrice * 0.75 || resolvedPrice > shopeePrice * 1.8) {
-        resolvedPrice = +(shopeePrice * 1.08).toFixed(2);
-      } else {
-        resolvedPrice = +Number(resolvedPrice).toFixed(2);
+    let resolvedPrice = chosen.price > 0 ? +Number(chosen.price).toFixed(2) : 0;
+    if (shopeePrice && shopeePrice > 0 && resolvedPrice > 0) {
+      // Descarta apenas preços claramente distorcidos (sem nunca inventar margem fixa)
+      if (resolvedPrice < shopeePrice * 0.5 || resolvedPrice > shopeePrice * 2.5) {
+        resolvedPrice = 0;
       }
     }
 
