@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { ShoppingBag, Loader2, RefreshCw, Sparkles, Flame, Star, Tag, AlertCircle } from "lucide-react";
 import PriceCompare from "./PriceCompare";
 import { detectProductCondition } from "@/lib/productCondition";
+import { formatCleanProductTitle } from "@/lib/searchRelevance";
 
 export interface ProductItem {
   id: string;
@@ -314,7 +315,7 @@ export default function InfiniteProductGrid({
                 ) : <span />}
 
                 {/* Nota de Avaliação ⭐ */}
-                {product.ratingStar ? (
+                {product.ratingStar && product.ratingStar >= 4.5 ? (
                   <span
                     style={{
                       display: "inline-flex",
@@ -332,12 +333,23 @@ export default function InfiniteProductGrid({
                     <Star size={10} fill="#f59e0b" color="#f59e0b" />
                     {product.ratingStar.toFixed(1)}
                   </span>
+                ) : product.ratingStar && product.ratingStar < 4.0 ? (
+                  <span
+                    style={{
+                      fontSize: "0.68rem",
+                      fontWeight: 600,
+                      color: "#94a3b8",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Nota {product.ratingStar.toFixed(1)}
+                  </span>
                 ) : null}
               </div>
 
-              <h3 className="product-card-title">
+              <h3 className="product-card-title" title={product.name}>
                 <a href={`/produto/${product.slug}`} style={{ color: "#111" }}>
-                  {product.name}
+                  {formatCleanProductTitle(product.name)}
                 </a>
               </h3>
 

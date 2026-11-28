@@ -68,7 +68,6 @@ export default function PriceCompare({
     mlPrice && mlPrice > 0 ? mlPrice : null
   );
   const [checkedAt, setCheckedAt] = useState<string | null>(mlCheckedAt);
-  const [resolving, setResolving] = useState<boolean>(false);
   const [matchedMlbId, setMatchedMlbId] = useState<string | null>(() => {
     const m = (mlDirectUrl || "").match(/MLB\d{6,12}/);
     return m ? m[0] : null;
@@ -107,7 +106,6 @@ export default function PriceCompare({
     const triggerResolve = () => {
       if (triggered || cancelled) return;
       triggered = true;
-      setResolving(true);
 
       enqueueBgTask(async () => {
         if (cancelled) return;
@@ -145,8 +143,6 @@ export default function PriceCompare({
           }
         } catch {
           // Mantém valores iniciais em caso de falha de rede
-        } finally {
-          if (!cancelled) setResolving(false);
         }
       });
     };
@@ -218,9 +214,7 @@ export default function PriceCompare({
         <span className="pc-price">
           {hasComparableMlPrice
             ? `R$ ${formatBRLValue(effectiveMlPrice)}`
-            : resolving
-              ? "Buscando..."
-              : "Ver preço"}
+            : "Ver preço"}
         </span>
       </a>
       {hasComparableMlPrice && diff >= 0.5 ? (

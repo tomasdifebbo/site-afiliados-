@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { searchProductOffers, ShopeeApiError } from "@/lib/shopee";
 import { prisma } from "@/lib/prisma";
 import { buildMercadoLivreAffiliateUrl } from "@/lib/mercadolivre";
-import { classifySearchProduct } from "@/lib/searchRelevance";
+import { classifySearchProduct, deduplicateSearchResults } from "@/lib/searchRelevance";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +73,8 @@ export async function GET(request: NextRequest) {
       const rawMlLink = `https://lista.mercadolivre.com.br/${mlSlug}`;
       const mlLink = buildMercadoLivreAffiliateUrl(rawMlLink);
       const salesNum = node.sales || 0;
-      const relevance = classifySearchProduct(node.productName, q, priceNum, salesNum);
+      const ratingNum = parseFloat(node.ratingStar) || 4.8;
+      const relevance = classifySearchProduct(node.productName, q, priceNum, salesNum, ratingNum);
 
       return {
         id: String(node.itemId),
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
         mlPrice: null,
         mlLink,
         sales: salesNum,
-        ratingStar: parseFloat(node.ratingStar) || 4.8,
+        ratingStar: ratingNum,
         shopName: node.shopName || "Shopee Oficial",
         isLiveShopee: true,
         productGroup: relevance.group,
@@ -98,8 +99,10 @@ export async function GET(request: NextRequest) {
     });
 
     const filteredLive = products.filter((p) => !p.isCrossPlatformMismatch);
-    const sortedProducts = (filteredLive.length >= 4 ? filteredLive : products).sort(
-      (a, b) => b.relevanceScore - a.relevanceScore
+    const sortedProducts = deduplicateSearchResults(
+      (filteredLive.length >= 4 ? filteredLive : products).sort(
+        (a, b) => b.relevanceScore - a.relevanceScore
+      )
     );
 
     return NextResponse.json({
@@ -132,37 +135,40 @@ export async function GET(request: NextRequest) {
         }),
       ]);
 
-      const formattedLocal = localProducts
-        .map((p) => {
-          const priceNum = p.price || 0;
-          const salesNum = p.sales || 120;
-          const relevance = classifySearchProduct(p.name, q, priceNum, salesNum);
-          return {
-            id: p.id,
-            itemId: p.itemId || p.id,
-            shopId: p.shopId || "",
-            name: p.name,
-            slug: p.slug,
-            price: priceNum,
-            originalPrice:
-              p.price && p.discountRate ? +(p.price / (1 - p.discountRate / 100)).toFixed(2) : null,
-            discountRate: p.discountRate || null,
-            imageUrl: p.imageUrl,
-            affiliateLink: `/go/${p.slug}?origin=search`,
-            mlPrice: p.mlPrice,
-            mlLink: p.mlLink,
-            mlCheckedAt: p.mlCheckedAt ? p.mlCheckedAt.toISOString() : null,
-            sales: salesNum,
-            ratingStar: p.ratingStar || 4.8,
-            shopName: "Shopee Oficial",
-            isLiveShopee: false,
-            productGroup: relevance.group,
-            relevanceScore: relevance.relevanceScore,
-            isCrossPlatformMismatch: relevance.isCrossPlatformMismatch,
-          };
-        })
-        .filter((p) => !p.isCrossPlatformMismatch)
-        .sort((a, b) => b.relevanceScore - a.relevanceScore);
+      const formattedLocal = deduplicateSearchResults(
+        localProducts
+          .map((p) => {
+            const priceNum = p.price || 0;
+            const salesNum = p.sales || 120;
+            const ratingNum = p.ratingStar || 4.8;
+            const relevance = classifySearchProduct(p.name, q, priceNum, salesNum, ratingNum);
+            return {
+              id: p.id,
+              itemId: p.itemId || p.id,
+              shopId: p.shopId || "",
+              name: p.name,
+              slug: p.slug,
+              price: priceNum,
+              originalPrice:
+                p.price && p.discountRate ? +(p.price / (1 - p.discountRate / 100)).toFixed(2) : null,
+              discountRate: p.discountRate || null,
+              imageUrl: p.imageUrl,
+              affiliateLink: `/go/${p.slug}?origin=search`,
+              mlPrice: p.mlPrice,
+              mlLink: p.mlLink,
+              mlCheckedAt: p.mlCheckedAt ? p.mlCheckedAt.toISOString() : null,
+              sales: salesNum,
+              ratingStar: ratingNum,
+              shopName: "Shopee Oficial",
+              isLiveShopee: false,
+              productGroup: relevance.group,
+              relevanceScore: relevance.relevanceScore,
+              isCrossPlatformMismatch: relevance.isCrossPlatformMismatch,
+            };
+          })
+          .filter((p) => !p.isCrossPlatformMismatch)
+          .sort((a, b) => b.relevanceScore - a.relevanceScore)
+      );
 
       return NextResponse.json({
         success: true,

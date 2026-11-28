@@ -6,7 +6,12 @@ import { ShoppingBag, Star, Loader2, ExternalLink, ChevronDown, CheckCircle2 } f
 import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
 import PriceCompare from "@/components/PriceCompare";
 import { detectProductCondition } from "@/lib/productCondition";
-import { classifySearchProduct, SearchProductGroup } from "@/lib/searchRelevance";
+import {
+  classifySearchProduct,
+  deduplicateSearchResults,
+  formatCleanProductTitle,
+  SearchProductGroup,
+} from "@/lib/searchRelevance";
 
 interface LiveShopeeProduct {
   id: string;
@@ -210,10 +215,11 @@ export default function SearchContent() {
         {/* Filtros Rápidos de Relevância & Condição */}
         {!loadingInitial && products.length > 0 && (() => {
           const classified = products.map((item) => {
-            const rel = classifySearchProduct(item.name, q, item.price, item.sales);
+            const rel = classifySearchProduct(item.name, q, item.price, item.sales, item.ratingStar);
             const cond = detectProductCondition(item.name);
             return {
               ...item,
+              displayName: formatCleanProductTitle(item.name),
               _group: item.productGroup || rel.group,
               _score: item.relevanceScore ?? rel.relevanceScore,
               _cond: cond,
@@ -223,7 +229,7 @@ export default function SearchContent() {
           const mainCount = classified.filter((p) => p._group === "main").length;
           const accCount = classified.filter((p) => p._group === "accessory").length;
 
-          const visibleProducts = classified
+          const filteredList = classified
             .filter((p) => (groupFilter === "all" ? true : p._group === groupFilter))
             .filter((p) =>
               hideModifiedOrUsed ? p._cond.type !== "unlocked" && p._cond.type !== "used" : true
@@ -233,6 +239,9 @@ export default function SearchContent() {
               if (sortBy === "sales") return (b.sales || 0) - (a.sales || 0);
               return b._score - a._score;
             });
+
+          const visibleProducts =
+            sortBy === "relevance" ? deduplicateSearchResults(filteredList) : filteredList;
 
           return (
             <>
@@ -356,11 +365,21 @@ export default function SearchContent() {
                       <div className="product-card-body" style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
                         <div>
                           {/* Vendas e Avaliação */}
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.72rem", color: "#64748b", marginBottom: "6px" }}>
-                            <span style={{ display: "inline-flex", alignItems: "center", color: "#f59e0b", fontWeight: 700 }}>
-                              <Star size={11} fill="#f59e0b" style={{ marginRight: "2px" }} />
-                              {item.ratingStar.toFixed(1)}
-                            </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.72rem", color: "#64748b", marginBottom: "6px", minHeight: "18px" }}>
+                            {item.ratingStar >= 4.5 ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", color: "#b45309", fontWeight: 700 }}>
+                                <Star size={11} fill="#f59e0b" color="#f59e0b" style={{ marginRight: "2px" }} />
+                                {item.ratingStar.toFixed(1)}
+                              </span>
+                            ) : item.ratingStar > 0 && item.ratingStar < 4.0 ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", color: "#94a3b8", fontWeight: 600 }}>
+                                Nota {item.ratingStar.toFixed(1)}
+                              </span>
+                            ) : item.ratingStar > 0 ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", color: "#64748b", fontWeight: 600 }}>
+                                ★ {item.ratingStar.toFixed(1)}
+                              </span>
+                            ) : null}
                             {item.sales > 0 && <span>• {salesStr} vendidos</span>}
                           </div>
 
@@ -372,7 +391,7 @@ export default function SearchContent() {
                               fontSize: "0.82rem",
                               fontWeight: 700,
                               lineHeight: 1.38,
-                              minHeight: "2.76em",
+                              height: "2.76em",
                               color: "#1e293b",
                               display: "-webkit-box",
                               WebkitLineClamp: 2,
@@ -381,7 +400,7 @@ export default function SearchContent() {
                               marginBottom: "6px",
                             }}
                           >
-                            {item.name}
+                            {item.displayName}
                           </h3>
 
                           {item._cond.label && (
