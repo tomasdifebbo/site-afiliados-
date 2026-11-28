@@ -126,7 +126,7 @@ export default function PriceCompare({
             matchedId: data.matchedId,
             url: data.url,
             type: data.type,
-            checkedAt: data.checkedAt || new Date().toISOString(),
+            checkedAt: data.type === "direct_product" ? data.checkedAt || new Date().toISOString() : null,
           });
 
           if (!cancelled) {
@@ -138,8 +138,8 @@ export default function PriceCompare({
             }
             if (data.url && data.type === "direct_product") {
               setVerifiedDirectUrl(data.url);
+              setCheckedAt(data.checkedAt || new Date().toISOString());
             }
-            setCheckedAt(data.checkedAt || new Date().toISOString());
           }
         } catch {
           // Mantém valores iniciais em caso de falha de rede

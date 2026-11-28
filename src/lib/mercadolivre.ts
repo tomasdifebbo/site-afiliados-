@@ -525,6 +525,23 @@ export function isStrictSameProduct(shopeeName: string, candidateTitle: string):
     return false;
   }
 
+  // 6. Bloqueia categorias completamente diferentes que compartilham palavras genéricas (ex: "Almofada Pelúcia Controle Video Game")
+  const nonTechItemRe = /\b(almofada|pelucia|travesseiro|camiseta|caneca|quadro|chaveiro|adesivo|boneco|fantasia|pelicula|capinha)\b/;
+  if (!nonTechItemRe.test(shopeeNorm) && nonTechItemRe.test(candNorm)) {
+    return false;
+  }
+
+  // 7. Se a Shopee vende console / videogame / game stick, não pode casar com suporte, capa, cabo ou controle avulso
+  const isShopeeConsole =
+    /\b(console|videogame|video game|game stick|gamestick|switch|playstation|ps5|ps4|xbox)\b/.test(shopeeNorm) &&
+    !/\b(suporte|capa|case|bolsa|cabo|fonte|controle|manete|joystick|organizador)\b/.test(shopeeNorm);
+  const isCandAccessoryOnly =
+    /\b(suporte|capa|case|bolsa|cabo|fonte|organizador|almofada|pelucia)\b/.test(candNorm) &&
+    !/\b(console|game stick|gamestick)\b/.test(candNorm);
+  if (isShopeeConsole && isCandAccessoryOnly) {
+    return false;
+  }
+
   return true;
 }
 

@@ -1,6 +1,7 @@
 import {
   MLCandidate,
   isStrictSameProduct,
+  searchMercadoLivre,
   searchMercadoLivreCatalog,
   searchMercadoLivreCategoryHighlights,
   stripFreebieSuffixes,
@@ -186,15 +187,16 @@ Retorne APENAS JSON:
     if (searchTerms.length >= 3) break;
   }
 
-  // Etapa 2: Busca paralela no Catálogo com estoque ativo + Mais Vendidos (Highlights) da categoria
-  const [highlightItems, ...searchGroups] = await Promise.all([
+  // Etapa 2: Busca paralela na busca ativa (/sites/MLB/search quando autorizado), Catálogo e Best Sellers
+  const [siteSearchItems, highlightItems, ...searchGroups] = await Promise.all([
+    searchMercadoLivre(cleanSearchQuery, 10).catch(() => [] as MLCandidate[]),
     searchMercadoLivreCategoryHighlights(cleanSearchQuery, 8).catch(() => [] as MLCandidate[]),
     ...searchTerms.map((term) => searchMercadoLivreCatalog(term, 10, false).catch(() => [] as MLCandidate[])),
   ]);
 
   const uniqueMap = new Map<string, MLCandidate>();
-  // Prioriza candidatos do catálogo específico e também inclui os Best Sellers da categoria que passem no filtro estrito
-  for (const list of [...searchGroups, highlightItems]) {
+  // Prioriza resultados reais com preço (siteSearchItems), depois catálogo e Best Sellers da categoria
+  for (const list of [siteSearchItems, ...searchGroups, highlightItems]) {
     for (const item of list) {
       if (item.id && !uniqueMap.has(item.id)) {
         if (isStrictSameProduct(coreProductName, item.title)) {
@@ -204,7 +206,15 @@ Retorne APENAS JSON:
     }
   }
 
-  const candidates = Array.from(uniqueMap.values()).slice(0, 12);
+  // Se houver candidatos com preço real (ex.: via OAuth /sites/MLB/search), ordena pelo menor preço
+  const candidates = Array.from(uniqueMap.values())
+    .sort((a, b) => {
+      if (a.price > 0 && b.price > 0) return a.price - b.price;
+      if (a.price > 0) return -1;
+      if (b.price > 0) return 1;
+      return 0;
+    })
+    .slice(0, 12);
 
   if (candidates.length === 0) {
     const res: MLSmartMatchResult = {
