@@ -74,15 +74,27 @@ interface SavedVideo {
 const TRENDING_TABS = [
   { id: "youtube", label: "▶️ Achadinhos do YouTube", keyword: "" },
   { id: "top_geral", label: "🔥 Top Mais Vendidos Shopee", keyword: "" },
-  { id: "tecnologia", label: "📱 Tecnologia & Eletrônicos", keyword: "eletronicos" },
-  { id: "fone_smart", label: "🎧 Fone Bluetooth & Smartwatch", keyword: "fone bluetooth smartwatch" },
-  { id: "casa", label: "🏠 Casa & Organização", keyword: "casa organizacao" },
-  { id: "cozinha", label: "🍳 Cozinha & Utensílios", keyword: "cozinha utilidades" },
-  { id: "beleza", label: "💄 Beleza & Skincare", keyword: "beleza maquiagem skincare" },
-  { id: "moda", label: "👟 Moda & Acessórios", keyword: "moda calcados" },
-  { id: "infantil", label: "🧸 Brinquedos & Infantil", keyword: "brinquedos infantil" },
-  { id: "ferramentas", label: "🛠️ Ferramentas & Auto", keyword: "ferramentas automotivo" },
-  { id: "fitness", label: "💪 Fitness & Saúde", keyword: "fitness academia" },
+  { id: "tecnologia", label: "📱 Tecnologia & Eletrônicos", keyword: "celular" },
+  { id: "fone_smart", label: "🎧 Fone Bluetooth & Smartwatch", keyword: "smartwatch" },
+  { id: "casa", label: "🏠 Casa & Organização", keyword: "organizador" },
+  { id: "cozinha", label: "🍳 Cozinha & Utensílios", keyword: "cozinha" },
+  { id: "beleza", label: "💄 Beleza & Skincare", keyword: "maquiagem" },
+  { id: "moda", label: "👟 Moda & Acessórios", keyword: "tenis" },
+  { id: "infantil", label: "🧸 Brinquedos & Infantil", keyword: "brinquedo infantil" },
+  { id: "ferramentas", label: "🛠️ Ferramentas & Auto", keyword: "furadeira" },
+  { id: "fitness", label: "💪 Fitness & Saúde", keyword: "academia" },
+];
+
+const YT_CATEGORIES = [
+  { id: "todos", label: "🔥 Todos", query: "achadinhos da shopee" },
+  { id: "casa", label: "🏠 Casa & Organização", query: "achadinhos da shopee casa organizacao" },
+  { id: "cozinha", label: "🍳 Cozinha", query: "achadinhos da shopee cozinha" },
+  { id: "tecnologia", label: "📱 Tecnologia & Gadgets", query: "achadinhos da shopee tecnologia gadgets" },
+  { id: "beleza", label: "💄 Beleza & Skincare", query: "achadinhos da shopee beleza maquiagem" },
+  { id: "moda", label: "👟 Moda & Calçados", query: "achadinhos da shopee moda roupas" },
+  { id: "infantil", label: "🧸 Brinquedos & Infantil", query: "achadinhos da shopee brinquedos bebe" },
+  { id: "ferramentas", label: "🛠️ Ferramentas & Auto", query: "achadinhos da shopee ferramentas carro" },
+  { id: "fitness", label: "💪 Fitness & Academia", query: "achadinhos da shopee fitness academia" },
 ];
 
 export function DarkVideoPipeline() {
@@ -104,6 +116,7 @@ export function DarkVideoPipeline() {
   const [loadingYt, setLoadingYt] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytOnlyRecent, setYtOnlyRecent] = useState(true);
+  const [ytCategory, setYtCategory] = useState("todos");
 
   // Sentinel ref para IntersectionObserver (Rolagem Infinita)
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -113,6 +126,7 @@ export function DarkVideoPipeline() {
   hasNextPageRef.current = hasNextPage;
   const currentPageRef = useRef(1);
   currentPageRef.current = currentPage;
+  const fetchReqIdRef = useRef(0);
 
   // ── PASSO 2: Vídeo do Vendedor Shopee ──
   const [extractingVideo, setExtractingVideo] = useState(false);
@@ -150,20 +164,34 @@ export function DarkVideoPipeline() {
   const [showHistory, setShowHistory] = useState(false);
 
   // Carregar produtos mais vendidos no passo 1
-  const fetchTrendingProducts = async (keyword?: string, page: number = 1, append: boolean = false) => {
+  const fetchTrendingProducts = async (
+    keyword?: string,
+    page: number = 1,
+    append: boolean = false,
+    categoryId?: string
+  ) => {
+    const reqId = ++fetchReqIdRef.current;
+
     if (append) {
       setLoadingMore(true);
     } else {
+      setTrendingProducts([]);
+      setHasNextPage(false);
       setLoadingProducts(true);
       setCurrentPage(1);
     }
 
     try {
-      const q = keyword !== undefined ? keyword.trim() : (searchQuery.trim() || TRENDING_TABS.find(t => t.id === activeTab)?.keyword || "");
+      const catId = categoryId ?? activeTab;
+      const q =
+        keyword !== undefined
+          ? keyword.trim()
+          : searchQuery.trim() || TRENDING_TABS.find((t) => t.id === catId)?.keyword || "";
       const params = new URLSearchParams({
         sortType: "2",
         limit: "30",
         page: String(page),
+        category: catId,
       });
       if (q) {
         params.set("keyword", q);
@@ -171,6 +199,8 @@ export function DarkVideoPipeline() {
 
       const res = await fetch(`/api/admin/shopee/search?${params.toString()}`);
       const data = await safeResponseJson(res);
+      if (reqId !== fetchReqIdRef.current) return;
+
       if (data.nodes) {
         if (append) {
           setTrendingProducts((prev) => [...prev, ...data.nodes]);
@@ -179,12 +209,17 @@ export function DarkVideoPipeline() {
           setTrendingProducts(data.nodes);
         }
         setHasNextPage(Boolean(data.pageInfo?.hasNextPage));
+      } else if (!append) {
+        setTrendingProducts([]);
+        setHasNextPage(false);
       }
     } catch (e: any) {
       console.warn("Erro ao buscar mais vendidos:", e?.message || e);
     } finally {
-      setLoadingProducts(false);
-      setLoadingMore(false);
+      if (reqId === fetchReqIdRef.current) {
+        setLoadingProducts(false);
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -192,7 +227,7 @@ export function DarkVideoPipeline() {
     if (loadingMoreRef.current || !hasNextPageRef.current) return;
     if (activeTab === "youtube") return;
     const currentKeyword = searchQuery.trim() || TRENDING_TABS.find(t => t.id === activeTab)?.keyword || "";
-    fetchTrendingProducts(currentKeyword, currentPageRef.current + 1, true);
+    fetchTrendingProducts(currentKeyword, currentPageRef.current + 1, true, activeTab);
   }, [searchQuery, activeTab]);
 
   // Observer para Rolagem Infinita automática
@@ -297,10 +332,11 @@ export function DarkVideoPipeline() {
     setActiveTab(tab.id);
     setSearchQuery("");
     if (tab.id === "youtube") {
+      setYtCategory("todos");
       fetchYouTubeAchadinhos();
       return;
     }
-    fetchTrendingProducts(tab.keyword);
+    fetchTrendingProducts(tab.keyword, 1, false, tab.id);
   };
 
   // Busca vídeos de achadinhos no YouTube e identifica os produtos da Shopee citados
@@ -336,7 +372,7 @@ export function DarkVideoPipeline() {
       return;
     }
     if (searchQuery.trim()) {
-      fetchTrendingProducts(searchQuery.trim());
+      fetchTrendingProducts(searchQuery.trim(), 1, false, activeTab);
     }
   };
 
@@ -880,6 +916,38 @@ export function DarkVideoPipeline() {
                     <RefreshCw size={14} className={loadingYt ? "animate-spin" : ""} /> Atualizar
                   </button>
                 </div>
+              </div>
+
+              {/* Chips de Categorias para Achadinhos do YouTube */}
+              <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "10px", marginBottom: "0.75rem" }}>
+                {YT_CATEGORIES.map((cat) => {
+                  const selected = ytCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setYtCategory(cat.id);
+                        setSearchQuery(cat.query);
+                        fetchYouTubeAchadinhos({ query: cat.query });
+                      }}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: "100px",
+                        border: selected ? "none" : "1px solid #e2e8f0",
+                        background: selected ? "#FF0000" : "#fff",
+                        color: selected ? "#fff" : "#334155",
+                        fontWeight: 700,
+                        fontSize: "0.76rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <div style={{ fontSize: "0.78rem", color: "#64748b", marginBottom: "1rem" }}>

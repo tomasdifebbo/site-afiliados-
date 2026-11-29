@@ -154,70 +154,56 @@ export async function searchProductOffers(params: SearchOffersParams): Promise<S
     throw new ShopeeApiError("Sem resultados nesta tentativa");
   };
 
-  const raceWave = async (tasks: Array<Promise<SearchOffersResult>>): Promise<SearchOffersResult | null> => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  const trySequential = async (term: string, sortType?: number): Promise<SearchOffersResult | null> => {
     try {
-      const winner = await Promise.any(tasks);
-      offerSearchCache.set(cacheKey, { result: winner, expiresAt: Date.now() + OFFER_CACHE_TTL_MS });
-      return winner;
-    } catch (agg: any) {
-      const errors = agg?.errors || [];
-      for (const e of errors) {
-        if (e && e.message !== "Sem resultados nesta tentativa") {
-          lastError = e;
-        }
+      const res = await attempt(term, sortType);
+      offerSearchCache.set(cacheKey, { result: res, expiresAt: Date.now() + OFFER_CACHE_TTL_MS });
+      return res;
+    } catch (err) {
+      if (err instanceof Error && err.message !== "Sem resultados nesta tentativa") {
+        lastError = err;
       }
       return null;
     }
   };
 
   if (params.itemId !== undefined) {
-    try {
-      const res = await attempt(kw, params.sortType);
-      offerSearchCache.set(cacheKey, { result: res, expiresAt: Date.now() + OFFER_CACHE_TTL_MS });
-      return res;
-    } catch (err) {
-      if (err instanceof Error && err.message !== "Sem resultados nesta tentativa") lastError = err;
-    }
+    const res = await trySequential(kw, params.sortType);
+    if (res) return res;
   } else {
-    // Ondas pequenas (máx 2 requisições por vez) para não estourar rate/burst limit da Shopee
+    const sortOrder = Array.from(new Set([params.sortType ?? 2, 2, 1, 5]));
+
+    for (let i = 0; i < sortOrder.length; i++) {
+      const st = sortOrder[i];
+      const maxAttempts = i === 0 ? 2 : 1;
+
+      for (let tryIdx = 0; tryIdx < maxAttempts; tryIdx++) {
+        if (i > 0 || tryIdx > 0) {
+          await pause(i === 0 ? 350 : 300);
+        }
+        const res = await trySequential(kw, st);
+        if (res) return res;
+      }
+    }
+
     const altKw =
-      kw.endsWith("s") && kw.length > 3
-        ? kw.slice(0, -1)
-        : kw && kw.length > 3
-        ? kw + "s"
+      kw && !kw.includes(" ") && kw.length > 3
+        ? kw.endsWith("s")
+          ? kw.slice(0, -1)
+          : kw + "s"
         : null;
 
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const preferred = params.sortType;
-    const wave1Sorts = preferred !== undefined
-      ? [preferred, preferred === 5 ? 1 : 5]
-      : [1, 5];
-
-    // Onda 1: termo original com sort preferido (ex: 2) e fallback paralelo (5 ou 1)
-    const wave1 = await raceWave(wave1Sorts.map((s) => attempt(kw, s)));
-    if (wave1) return wave1;
-
-    await pause(200);
-
-    // Onda 2: demais sortTypes principais no termo original
-    const remainingSorts = [1, 2, 3, 5].filter((s) => !wave1Sorts.includes(s));
-    const wave2 = await raceWave(remainingSorts.slice(0, 2).map((s) => attempt(kw, s)));
-    if (wave2) return wave2;
-
     if (altKw) {
-      await pause(200);
-      // Onda 3: variação singular/plural (ex: brocas/broca, fresa/fresas)
-      const wave3 = await raceWave([attempt(altKw, 1), attempt(altKw, 5)]);
-      if (wave3) return wave3;
+      await pause(300);
+      const res2 = await trySequential(altKw, 2);
+      if (res2) return res2;
+
+      await pause(300);
+      const res1 = await trySequential(altKw, 1);
+      if (res1) return res1;
     }
-
-    await pause(250);
-
-    // Onda 4: fallback final sem sort / variação
-    const wave4 = await raceWave(
-      altKw ? [attempt(kw, undefined), attempt(altKw, 2)] : [attempt(kw, undefined), attempt(kw, 3)]
-    );
-    if (wave4) return wave4;
   }
 
   if (emptyResult) return emptyResult;

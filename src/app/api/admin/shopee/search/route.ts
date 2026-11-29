@@ -1,59 +1,203 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searchProductOffers, ShopeeApiError } from "@/lib/shopee";
+import { searchProductOffers, ShopeeApiError, type ShopeeProductOffer } from "@/lib/shopee";
 import { prisma } from "@/lib/prisma";
+
+interface CategoryConfig {
+  keywords: string[];
+  dbSlugs: string[];
+}
+
+const CATEGORY_SEARCH_CONFIG: Record<string, CategoryConfig> = {
+  top_geral: { keywords: [""], dbSlugs: [] },
+  tecnologia: {
+    keywords: ["celular", "caixa de som", "carregador"],
+    dbSlugs: ["celulares---gadgets", "games---consoles"],
+  },
+  fone_smart: {
+    keywords: ["smartwatch", "fone bluetooth"],
+    dbSlugs: ["relogios", "audio", "celulares---gadgets"],
+  },
+  casa: {
+    keywords: ["organizador", "luminaria", "decoracao"],
+    dbSlugs: ["casa---eletro", "eletrodomesticos"],
+  },
+  cozinha: {
+    keywords: ["cozinha", "panela", "air fryer"],
+    dbSlugs: ["eletrodomesticos", "casa---eletro"],
+  },
+  beleza: {
+    keywords: ["maquiagem", "perfume", "skincare"],
+    dbSlugs: ["beleza---cuidados"],
+  },
+  moda: {
+    keywords: ["tenis", "bolsa feminina", "vestido"],
+    dbSlugs: [
+      "moda-feminina",
+      "moda-masculina",
+      "calcados-femininos",
+      "calcados-masculinos",
+      "bolsas-femininas",
+      "moda---acessorios",
+    ],
+  },
+  infantil: {
+    keywords: ["brinquedo infantil", "bebe", "mochila escolar"],
+    dbSlugs: ["mamae---bebe", "moda-infantil"],
+  },
+  ferramentas: {
+    keywords: ["furadeira", "parafusadeira", "ferramentas"],
+    dbSlugs: ["casa---eletro"],
+  },
+  fitness: {
+    keywords: ["academia", "garrafa termica", "suplemento"],
+    dbSlugs: ["saude", "calcados-masculinos", "calcados-femininos"],
+  },
+};
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const keyword = searchParams.get("keyword")?.trim() || undefined;
+    const category = searchParams.get("category")?.trim() || undefined;
     const sortType = parseInt(searchParams.get("sortType") || "2", 10);
-    const page = parseInt(searchParams.get("page") || "1", 10);
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "20", 10)));
 
-    const result = await searchProductOffers({
-      keyword,
-      sortType,
-      page,
-      limit,
-    });
+    const config = category ? CATEGORY_SEARCH_CONFIG[category] : undefined;
+    const isCustomSearch = Boolean(keyword && (!config || !config.keywords.includes(keyword)));
 
-    const itemIds = result.nodes.map((n) => String(n.itemId));
-    const names = result.nodes.map((n) => n.productName.trim().toLowerCase());
+    let candidateKeywords: string[];
+    if (isCustomSearch && keyword) {
+      candidateKeywords = [keyword];
+    } else if (config) {
+      candidateKeywords = Array.from(new Set([...(keyword ? [keyword] : []), ...config.keywords]));
+    } else {
+      candidateKeywords = [keyword || ""];
+    }
 
-    // Check existing in DB to mark alreadyImported
-    const existing = await prisma.product.findMany({
-      where: {
-        OR: [
-          { itemId: { in: itemIds } },
-          { name: { in: names } },
-        ],
-      },
-      select: {
-        id: true,
-        itemId: true,
-        name: true,
-        category: { select: { name: true, slug: true } },
-      },
-    });
+    let apiResult: { nodes: ShopeeProductOffer[]; pageInfo: { page: number; limit: number; hasNextPage: boolean } } | null = null;
+    let lastError: any = null;
 
-    const existingItemIds = new Set(existing.map((e) => e.itemId).filter(Boolean));
-    const existingNames = new Set(existing.map((e) => e.name.trim().toLowerCase()));
+    for (const kw of candidateKeywords) {
+      try {
+        const res = await searchProductOffers({
+          keyword: kw || undefined,
+          sortType,
+          page,
+          limit,
+        });
+        if (res.nodes && res.nodes.length > 0) {
+          apiResult = res;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        console.warn(`[Shopee Search] Tentativa para kw="${kw}" category="${category || ""}" falhou:`, (err as any)?.message);
+      }
+    }
 
-    const enrichedNodes = result.nodes.map((node) => {
-      const isImported =
-        existingItemIds.has(String(node.itemId)) ||
-        existingNames.has(node.productName.trim().toLowerCase());
+    if (apiResult && apiResult.nodes.length > 0) {
+      const itemIds = apiResult.nodes.map((n) => String(n.itemId));
+      const names = apiResult.nodes.map((n) => n.productName.trim().toLowerCase());
 
-      return {
+      const existing = await prisma.product.findMany({
+        where: {
+          OR: [
+            { itemId: { in: itemIds } },
+            { name: { in: names } },
+          ],
+        },
+        select: {
+          id: true,
+          itemId: true,
+          name: true,
+          category: { select: { name: true, slug: true } },
+        },
+      });
+
+      const existingItemIds = new Set(existing.map((e) => e.itemId).filter(Boolean));
+      const existingNames = new Set(existing.map((e) => e.name.trim().toLowerCase()));
+
+      const enrichedNodes = apiResult.nodes.map((node) => ({
         ...node,
-        alreadyImported: isImported,
-      };
+        alreadyImported:
+          existingItemIds.has(String(node.itemId)) ||
+          existingNames.has(node.productName.trim().toLowerCase()),
+      }));
+
+      return NextResponse.json({
+        success: true,
+        nodes: enrichedNodes,
+        pageInfo: apiResult.pageInfo,
+        source: "shopee_api",
+      });
+    }
+
+    // Fallback para o catálogo local no SQLite quando a API da Shopee não retornar resultados
+    const words = isCustomSearch && keyword
+      ? keyword.split(/\s+/).filter((w) => w.length > 1)
+      : [];
+
+    const dbWhere: any = {};
+    if (config && config.dbSlugs.length > 0 && !isCustomSearch) {
+      dbWhere.category = { slug: { in: config.dbSlugs } };
+    } else if (config && config.dbSlugs.length > 0 && words.length > 0) {
+      dbWhere.AND = [
+        { category: { slug: { in: config.dbSlugs } } },
+        { OR: words.map((w) => ({ name: { contains: w } })) },
+      ];
+    } else if (keyword) {
+      const kwWords = keyword.split(/\s+/).filter((w) => w.length > 1);
+      if (kwWords.length > 0) {
+        dbWhere.OR = kwWords.map((w) => ({ name: { contains: w } }));
+      }
+    }
+
+    const dbProducts = await prisma.product.findMany({
+      where: dbWhere,
+      orderBy: [{ sales: "desc" }, { ratingStar: "desc" }, { createdAt: "desc" }],
+      skip: (page - 1) * limit,
+      take: limit,
     });
+
+    if (dbProducts.length > 0) {
+      const nodes = dbProducts.map((p) => ({
+        itemId: p.itemId || p.id,
+        shopId: p.shopId || "shopee",
+        productName: p.name,
+        price: String(p.price || 0),
+        priceMin: String(p.price || 0),
+        priceMax: String(p.price || 0),
+        imageUrl: p.imageUrl,
+        productLink: p.affiliateLink,
+        offerLink: p.affiliateLink,
+        commissionRate: String(p.commissionRate || 0.1),
+        commission: "0",
+        sales: p.sales || 100,
+        ratingStar: String(p.ratingStar || 4.8),
+        priceDiscountRate: p.discountRate || 0,
+        shopName: "Shopee Oficial",
+        alreadyImported: true,
+        slug: p.slug,
+      }));
+
+      return NextResponse.json({
+        success: true,
+        nodes,
+        pageInfo: { page, limit, hasNextPage: nodes.length === limit },
+        source: "local_fallback",
+      });
+    }
+
+    if (lastError instanceof ShopeeApiError) {
+      return NextResponse.json({ success: true, nodes: [], pageInfo: { page, limit, hasNextPage: false }, source: "empty" });
+    }
 
     return NextResponse.json({
       success: true,
-      nodes: enrichedNodes,
-      pageInfo: result.pageInfo,
+      nodes: [],
+      pageInfo: { page, limit, hasNextPage: false },
+      source: "empty",
     });
   } catch (error: any) {
     console.error("Erro na busca da Shopee API:", error);
