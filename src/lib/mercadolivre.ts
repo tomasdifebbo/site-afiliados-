@@ -220,20 +220,29 @@ export async function hydrateMercadoLivreCatalogCandidates(candidates: MLCandida
   );
 }
 
+const FREEBIE_SUFFIX_RE =
+  /^(?:brinde|fone|fones|smartwatch|relogio|power\s*bank|capa|capinha|pelicula|cabo|carregador|suporte|adaptador|chaveiro|oculos|pelucia|garrafa|bolsa|estojo|kit\s+acessorios)\b/i;
+
 /**
  * Remove brindes secundários concatenados com "+" em títulos da Shopee
- * (ex: "Celular Moto G86 5G 256GB + Fone Bluetooth + Smartwatch + Power Bank" -> "Celular Moto G86 5G 256GB")
- * para nunca confundir o produto principal com kit de capinha/acessórios.
+ * (ex: "Celular Moto G86 5G 256GB + Fone Bluetooth + Smartwatch + Power Bank" -> "Celular Moto G86 5G 256GB"),
+ * preservando conjuntos onde "+" une partes essenciais do produto (ex: "Conjunto Feminino Cropped + Short Saia").
  */
 export function stripFreebieSuffixes(name: string): string {
   const parts = (name || "").split(/\s+\+\s+/);
   if (parts.length <= 1) return (name || "").trim();
-  // Mantém apenas a primeira parte se ela já tiver pelo menos 3 palavras substantivas do produto principal
-  const firstPart = parts[0].trim();
-  if (firstPart.split(/\s+/).length >= 3) {
-    return firstPart;
+
+  const kept: string[] = [parts[0].trim()];
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (!part) continue;
+    const normPart = part.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (kept[0].split(/\s+/).length >= 3 && FREEBIE_SUFFIX_RE.test(normPart)) {
+      break;
+    }
+    kept.push(part);
   }
-  return (name || "").trim();
+  return kept.join(" + ");
 }
 
 /**
@@ -779,6 +788,54 @@ function hasSubtypeConflict(shopeeNorm: string, candNorm: string): boolean {
     return true;
   }
   if (/\b(infantil|crianca|criancas)\b/.test(shopeeNorm) && /\badulto\b/.test(candNorm) && !/\b(infantil|crianca|criancas)\b/.test(candNorm)) {
+    return true;
+  }
+
+  // Peças de roupa incompatíveis: short/saia/bermuda vs calça/pantalona/legging
+  const isShopeeShortSkirt =
+    /\b(short|shorts|saia|bermuda)\b/.test(shopeeNorm) && !/\b(calca|pantalona|legging)\b/.test(shopeeNorm);
+  const isCandPants =
+    /\b(calca|pantalona|legging)\b/.test(candNorm) && !/\b(short|shorts|saia|bermuda)\b/.test(candNorm);
+  if (isShopeeShortSkirt && isCandPants) {
+    return true;
+  }
+  const isShopeePants =
+    /\b(calca|pantalona|legging)\b/.test(shopeeNorm) && !/\b(short|shorts|saia|bermuda)\b/.test(shopeeNorm);
+  const isCandShortSkirt =
+    /\b(short|shorts|saia|bermuda)\b/.test(candNorm) && !/\b(calca|pantalona|legging)\b/.test(candNorm);
+  if (isShopeePants && isCandShortSkirt) {
+    return true;
+  }
+
+  // Vestido vs calça/pantalona/short/conjunto/macacão
+  if (
+    /\bvestido\b/.test(shopeeNorm) &&
+    /\b(calca|pantalona|short|shorts|conjunto|macacao|macaquinho)\b/.test(candNorm) &&
+    !/\bvestido\b/.test(candNorm)
+  ) {
+    return true;
+  }
+  if (
+    /\b(calca|pantalona|short|shorts|conjunto|macacao|macaquinho)\b/.test(shopeeNorm) &&
+    /\bvestido\b/.test(candNorm) &&
+    !/\bvestido\b/.test(shopeeNorm)
+  ) {
+    return true;
+  }
+
+  // Macacão/macaquinho vs saia/short/vestido
+  if (
+    /\b(macacao|macaquinho)\b/.test(shopeeNorm) &&
+    /\b(saia|short|shorts|vestido)\b/.test(candNorm) &&
+    !/\b(macacao|macaquinho)\b/.test(candNorm)
+  ) {
+    return true;
+  }
+  if (
+    /\b(saia|short|shorts|vestido)\b/.test(shopeeNorm) &&
+    /\b(macacao|macaquinho)\b/.test(candNorm) &&
+    !/\b(macacao|macaquinho)\b/.test(shopeeNorm)
+  ) {
     return true;
   }
 

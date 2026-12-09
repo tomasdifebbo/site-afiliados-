@@ -39,6 +39,7 @@ export async function GET(request: NextRequest) {
     id: true,
     name: true,
     price: true,
+    imageUrl: true,
     mlItemId: true,
     mlTitle: true,
     mlPrice: true,
@@ -142,8 +143,8 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // Resolve exclusivamente para MESMO produto exato com preço real da API
-  const aiResult = await resolveMercadoLivreWithAI(searchName, shopeePrice);
+  // Resolve exclusivamente para MESMO produto exato com preço real da API (com auditoria visual quando disponível)
+  const aiResult = await resolveMercadoLivreWithAI(searchName, shopeePrice, product?.imageUrl);
   const checkedAt = new Date();
   const isVerifiedExact =
     aiResult.type === "direct_product" &&

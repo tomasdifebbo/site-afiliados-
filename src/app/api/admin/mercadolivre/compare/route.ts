@@ -62,10 +62,11 @@ interface VerifiedExactMatch {
 
 async function resolveVerifiedExactMatch(
   name: string,
-  shopeePrice?: number | null
+  shopeePrice?: number | null,
+  shopeeImageUrl?: string | null
 ): Promise<VerifiedExactMatch | null> {
   if (process.env.GEMINI_API_KEY) {
-    const ai = await resolveMercadoLivreWithAI(name, shopeePrice);
+    const ai = await resolveMercadoLivreWithAI(name, shopeePrice, shopeeImageUrl);
     if (
       ai.type === "direct_product" &&
       ai.matchType === "exact" &&
@@ -130,7 +131,7 @@ export async function POST(req: NextRequest) {
     where,
     orderBy: [{ isFeatured: "desc" }, { sales: "desc" }, { createdAt: "desc" }],
     take: limit,
-    select: { id: true, name: true, price: true },
+    select: { id: true, name: true, price: true, imageUrl: true },
   });
 
   const details: Array<Record<string, unknown>> = [];
@@ -138,7 +139,7 @@ export async function POST(req: NextRequest) {
 
   for (const p of products) {
     try {
-      const match = await resolveVerifiedExactMatch(p.name, p.price);
+      const match = await resolveVerifiedExactMatch(p.name, p.price, p.imageUrl);
       await prisma.product.update({
         where: { id: p.id },
         data: match
