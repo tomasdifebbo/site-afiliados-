@@ -3,5 +3,7 @@ node_modules
 models
 public/videos/*.mp4
 public/videos/dark/*.mp4
+public/audio/*.wav
+scratch
 .tmp*
 .git

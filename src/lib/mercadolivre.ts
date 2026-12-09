@@ -839,6 +839,20 @@ function hasSubtypeConflict(shopeeNorm: string, candNorm: string): boolean {
     return true;
   }
 
+  // Se a Shopee especificar uma peça de vestuário explícita, o candidato também precisa mencioná-la no título
+  const requiredGarmentGroups: RegExp[] = [
+    /\b(short|shorts|saia)\b/,
+    /\b(calca|pantalona|legging)\b/,
+    /\bbermuda\b/,
+    /\bvestido\b/,
+    /\b(macacao|macaquinho)\b/,
+  ];
+  for (const garmentRe of requiredGarmentGroups) {
+    if (garmentRe.test(shopeeNorm) && !garmentRe.test(candNorm)) {
+      return true;
+    }
+  }
+
   return false;
 }
 
