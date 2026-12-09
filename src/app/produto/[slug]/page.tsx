@@ -1,9 +1,15 @@
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
-import { ShoppingBag, CheckCircle2, Share2, ArrowLeft, Star, Flame, Tag, ShieldCheck } from "lucide-react";
+import { ShoppingBag, CheckCircle2, ArrowLeft, Star, Flame, ShieldCheck } from "lucide-react";
 import { Metadata } from "next";
 import PriceCompare from "@/components/PriceCompare";
+import ShareButton from "@/components/ShareButton";
 import { detectProductCondition } from "@/lib/productCondition";
+
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://achadinhosdodia.com.br").replace(
+  /\/$/,
+  ""
+);
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -30,8 +36,42 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
 
   if (!product) notFound();
 
+  const productUrl = `${SITE_URL}/produto/${encodeURIComponent(product.slug)}`;
+  const productJsonLd: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: product.name,
+    image: product.imageUrl ? [product.imageUrl] : undefined,
+    description: product.description,
+    category: product.category.name,
+    url: productUrl,
+    offers: {
+      "@type": "Offer",
+      priceCurrency: "BRL",
+      ...(product.price && product.price > 0 ? { price: product.price.toFixed(2) } : {}),
+      availability: "https://schema.org/InStock",
+      url: productUrl,
+    },
+    ...(product.ratingStar && product.ratingStar > 0
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: Number(product.ratingStar.toFixed(1)),
+            bestRating: 5,
+            ratingCount: Math.max(1, product.sales ?? 1),
+          },
+        }
+      : {}),
+  };
+
   return (
     <div className="container page-container">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(productJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
       <a href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'hsl(var(--muted-foreground))', marginBottom: '2rem', fontWeight: 500 }}>
         <ArrowLeft size={18} /> Voltar para o Início
       </a>
@@ -125,8 +165,11 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
                 origin="product_page"
                 shopeePrice={product.price}
                 mlPrice={product.mlPrice ?? null}
+                mlTitle={product.mlTitle ?? null}
+                mlMatchScore={product.mlMatchScore ?? null}
+                mlAffiliateLink={product.mlAffiliateLink ?? null}
                 mlCheckedAt={product.mlCheckedAt ? product.mlCheckedAt.toISOString() : null}
-                mlDirectUrl={product.mlAffiliateLink || product.mlLink || undefined}
+                mlDirectUrl={product.mlLink || undefined}
                 productName={product.name}
                 size="large"
               />
@@ -156,9 +199,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           </div>
 
           <div style={{ marginTop: '2rem', display: 'flex', gap: '1rem' }}>
-            <button className="btn btn-secondary" style={{ flex: 1, gap: '8px' }}>
-              <Share2 size={18} /> Compartilhar
-            </button>
+            <ShareButton title={product.name} label="Compartilhar" style={{ flex: 1 }} />
           </div>
         </div>
       </div>

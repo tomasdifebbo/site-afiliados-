@@ -26,8 +26,12 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
         slug: true,
         price: true,
         imageUrl: true,
+        mlTitle: true,
         mlPrice: true,
         mlLink: true,
+        mlAffiliateLink: true,
+        mlMatchScore: true,
+        mlCheckedAt: true,
         category: {
           select: { name: true, slug: true },
         },
@@ -83,7 +87,10 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
 
       {/* Infinite Scrolling Grid */}
       <InfiniteProductGrid
-        initialProducts={initialProducts}
+        initialProducts={initialProducts.map((p) => ({
+          ...p,
+          mlCheckedAt: p.mlCheckedAt ? p.mlCheckedAt.toISOString() : null,
+        }))}
         initialTotal={totalProducts}
         categorySlug={category.slug}
         limit={12}

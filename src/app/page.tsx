@@ -87,8 +87,12 @@ export default async function Home() {
       discountRate: true,
       sales: true,
       ratingStar: true,
+      mlTitle: true,
       mlPrice: true,
       mlLink: true,
+      mlAffiliateLink: true,
+      mlMatchScore: true,
+      mlCheckedAt: true,
       category: {
         select: { name: true, slug: true },
       },
@@ -233,7 +237,10 @@ export default async function Home() {
           </div>
 
           <InfiniteProductGrid
-            initialProducts={initialProducts}
+            initialProducts={initialProducts.map((p) => ({
+              ...p,
+              mlCheckedAt: p.mlCheckedAt ? p.mlCheckedAt.toISOString() : null,
+            }))}
             initialTotal={totalProducts}
             limit={12}
           />

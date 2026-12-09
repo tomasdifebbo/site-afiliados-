@@ -119,7 +119,13 @@ async function mlGet(path: string): Promise<any> {
 /** Busca anúncios. Usa /sites/MLB/search e, se bloqueado (403), cai para a busca de catálogo. */
 let siteSearchForbiddenUntil = 0;
 const stockVerifyCache = new Map<string, { inStock: boolean; expiresAt: number }>();
+const domainDiscoveryCache = new Map<string, { categoryIds: string[]; expiresAt: number }>();
+const categoryHighlightsCache = new Map<string, { items: MLCandidate[]; expiresAt: number }>();
 const STOCK_CACHE_TTL_MS = 15 * 60 * 1000;
+
+export function isSiteSearchTemporarilyBlocked(): boolean {
+  return Date.now() <= siteSearchForbiddenUntil;
+}
 
 /**
  * Verifica se um produto de catálogo (/p/MLB...) tem estoque ativo real no Mercado Livre.
@@ -177,15 +183,36 @@ export async function verifyMercadoLivreProductInStock(productIdOrUrl: string): 
   }
 }
 
+async function fetchCatalogItemLowestPrice(productId: string): Promise<number> {
+  try {
+    const data = await mlGet(`/products/${productId}/items?limit=5`);
+    const items = Array.isArray(data?.results) ? data.results : [];
+    let lowest = 0;
+    for (const item of items) {
+      const p = typeof item?.price === "number" && Number.isFinite(item.price) ? item.price : 0;
+      if (p > 0 && (lowest === 0 || p < lowest)) {
+        lowest = p;
+      }
+    }
+    return lowest;
+  } catch {
+    return 0;
+  }
+}
+
 export async function hydrateMercadoLivreCatalogCandidates(candidates: MLCandidate[]): Promise<MLCandidate[]> {
   return Promise.all(
     candidates.map(async (c) => {
       const detail = await mlGet(`/products/${c.id}`).catch(() => null);
       if (!detail) return c;
+      let price = detail.buy_box_winner?.price || c.price || 0;
+      if (price <= 0) {
+        price = await fetchCatalogItemLowestPrice(c.id);
+      }
       return {
         ...c,
         title: detail.name || c.title,
-        price: detail.buy_box_winner?.price || c.price || 0,
+        price,
         permalink: detail.permalink || c.permalink,
         thumbnail: detail.pictures?.[0]?.url || c.thumbnail,
       };
@@ -216,11 +243,26 @@ export function stripFreebieSuffixes(name: string): string {
 export async function searchMercadoLivreCategoryHighlights(query: string, limit = 8): Promise<MLCandidate[]> {
   try {
     const cleanQ = stripFreebieSuffixes(query);
-    const dd = await mlGet(`/sites/MLB/domain_discovery/search?q=${encodeURIComponent(cleanQ)}`).catch(() => []);
-    if (!Array.isArray(dd) || dd.length === 0) return [];
+    const ddKey = cleanQ.trim().toLowerCase();
+    const now = Date.now();
 
-    const categoryIds = [...new Set(dd.slice(0, 2).map((d: any) => d?.category_id).filter(Boolean))] as string[];
+    let categoryIds: string[];
+    const cachedDd = domainDiscoveryCache.get(ddKey);
+    if (cachedDd && cachedDd.expiresAt > now) {
+      categoryIds = cachedDd.categoryIds;
+    } else {
+      const dd = await mlGet(`/sites/MLB/domain_discovery/search?q=${encodeURIComponent(cleanQ)}`).catch(() => []);
+      if (!Array.isArray(dd) || dd.length === 0) return [];
+      categoryIds = [...new Set(dd.slice(0, 2).map((d: any) => d?.category_id).filter(Boolean))] as string[];
+      domainDiscoveryCache.set(ddKey, { categoryIds, expiresAt: now + STOCK_CACHE_TTL_MS });
+    }
     if (categoryIds.length === 0) return [];
+
+    const cacheKey = categoryIds.join(",");
+    const cachedHl = categoryHighlightsCache.get(cacheKey);
+    if (cachedHl && cachedHl.expiresAt > now) {
+      return cachedHl.items.slice(0, limit);
+    }
 
     const hlLists = await Promise.all(
       categoryIds.map((catId) => mlGet(`/highlights/MLB/category/${catId}`).catch(() => null))
@@ -238,7 +280,7 @@ export async function searchMercadoLivreCategoryHighlights(query: string, limit 
     if (prodIds.length === 0) return [];
 
     const details = await Promise.all(
-      prodIds.slice(0, Math.min(limit, 10)).map((id) => mlGet(`/products/${id}`).catch(() => null))
+      prodIds.slice(0, Math.min(Math.max(limit, 8), 10)).map((id) => mlGet(`/products/${id}`).catch(() => null))
     );
 
     const results: MLCandidate[] = [];
@@ -254,7 +296,8 @@ export async function searchMercadoLivreCategoryHighlights(query: string, limit 
         source: "catalog",
       });
     }
-    return results;
+    categoryHighlightsCache.set(cacheKey, { items: results, expiresAt: Date.now() + STOCK_CACHE_TTL_MS });
+    return results.slice(0, limit);
   } catch {
     return [];
   }
@@ -353,6 +396,21 @@ export async function searchMercadoLivreCatalog(query: string, limit = 8, _withD
     );
   }
 
+  const itemsNeedingPrice = Array.from(verifiedMap.values())
+    .filter((c) => c.price <= 0)
+    .slice(0, 5);
+
+  if (itemsNeedingPrice.length > 0) {
+    await Promise.all(
+      itemsNeedingPrice.map(async (item) => {
+        const lowest = await fetchCatalogItemLowestPrice(item.id);
+        if (lowest > 0) {
+          verifiedMap.set(item.id, { ...item, price: lowest });
+        }
+      })
+    );
+  }
+
   return Array.from(verifiedMap.values()).slice(0, Math.min(limit, 10));
 }
 
@@ -446,15 +504,307 @@ export function buildQuery(name: string): string {
   return tokenize(name).slice(0, 5).join(" ");
 }
 
-export const MIN_MATCH_SCORE = 0.55;
+export const MIN_MATCH_SCORE = 0.65;
+export const MIN_EXACT_MATCH_SCORE = 0.72;
 
-const UNIT_OR_COMMON_ALPHANUM = /^(?:\d+(?:g|kg|mg|ml|l|w|v|mah|gb|tb|cm|mm|m|pcs|pecas|caps|capsulas|un|und|hz|x|fps|mp)|[12345]g|110v|127v|220v|bivolt|usb|led|tws|nfc|rgb|hd|fhd|4k|ip\d+|xxf|xf|3xf)$/i;
+const UNIT_OR_COMMON_ALPHANUM = /^(?:\d+(?:g|kg|mg|ml|l|w|v|mah|gb|tb|cm|mm|m|pcs|pecas|caps|capsulas|un|und|hz|x|fps|mp|d)|[12345]g|110v|127v|220v|bivolt|usb|led|tws|nfc|rgb|hd|fhd|4k|ip\d+|xxf|xf|3xf)$/i;
+
+const KNOWN_BRAND_ALIASES: Record<string, string> = {
+  motorola: "motorola",
+  moto: "motorola",
+  xiaomi: "xiaomi",
+  redmi: "xiaomi",
+  poco: "xiaomi",
+  apple: "apple",
+  iphone: "apple",
+  ipad: "apple",
+  samsung: "samsung",
+  galaxy: "samsung",
+  nintendo: "nintendo",
+  sony: "sony",
+  playstation: "sony",
+  xbox: "xbox",
+  philco: "philco",
+  mondial: "mondial",
+  arno: "arno",
+  wap: "wap",
+  britania: "britania",
+  oster: "oster",
+  electrolux: "electrolux",
+  tramontina: "tramontina",
+  stanley: "stanley",
+  bosch: "bosch",
+  makita: "makita",
+  dewalt: "dewalt",
+  nakasaki: "nakasaki",
+  jelplast: "jelplast",
+  petspen: "petspen",
+  haylou: "haylou",
+  jbl: "jbl",
+  lenovo: "lenovo",
+  multilaser: "multilaser",
+  intelbras: "intelbras",
+  lg: "lg",
+  tcl: "tcl",
+  philips: "philips",
+  karcher: "karcher",
+  vonder: "vonder",
+  lorenzetti: "lorenzetti",
+  cadence: "cadence",
+  midea: "midea",
+  luvinco: "luvinco",
+  mestri: "mestri",
+};
+
+const PRIMARY_NOUN_SYNONYM_GROUPS: string[][] = [
+  ["celular", "smartphone", "telefone", "moto", "motorola", "iphone", "galaxy", "redmi", "poco"],
+  ["patinete", "scooter"],
+  ["cortina", "cascata", "pisca"],
+  ["relogio", "smartwatch"],
+  ["videogame", "console", "gamestick"],
+  ["notebook", "laptop"],
+  ["guarda", "armario", "roupeiro"],
+  ["parafusadeira", "furadeira"],
+  ["comedouro", "bebedouro"],
+];
+
+interface ProductSpecs {
+  capacityMl: number[];
+  weightG: number[];
+  lengthCm: number[];
+  wattageW: number[];
+  batteryV: number[];
+  storageGb: number[];
+  counts: Record<string, number[]>;
+}
 
 function extractModelCodes(text: string): string[] {
-  const norm = normalize(text);
-  return norm
-    .split(" ")
-    .filter((t) => t.length >= 2 && /[a-z]/.test(t) && /\d/.test(t) && !UNIT_OR_COMMON_ALPHANUM.test(t));
+  const lower = (text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  const codes = new Set<string>();
+
+  // Captura códigos alfanuméricos com ou sem hífen (ex: "M-140" -> "m140", "G86" -> "g86", "D20" -> "d20")
+  for (const m of lower.matchAll(/\b([a-z]{1,4})-?(\d{1,5}[a-z]?)\b/g)) {
+    const joined = `${m[1]}${m[2]}`;
+    if (joined.length >= 2 && !UNIT_OR_COMMON_ALPHANUM.test(joined)) {
+      codes.add(joined);
+    }
+  }
+
+  for (const token of normalize(text).split(" ")) {
+    if (token.length >= 2 && /[a-z]/.test(token) && /\d/.test(token) && !UNIT_OR_COMMON_ALPHANUM.test(token)) {
+      codes.add(token);
+    }
+  }
+
+  return Array.from(codes);
+}
+
+function extractKnownBrands(text: string): Set<string> {
+  const tokens = normalize(text).split(" ");
+  const brands = new Set<string>();
+  for (const t of tokens) {
+    const canonical = KNOWN_BRAND_ALIASES[t];
+    if (canonical) brands.add(canonical);
+  }
+  return brands;
+}
+
+function extractSpecs(text: string): ProductSpecs {
+  const lower = (text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(\d),(\d)/g, "$1.$2");
+
+  const capacityMl: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*(ml|l|litros?)\b/g)) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    capacityMl.push(m[2] === "ml" ? val : val * 1000);
+  }
+
+  const weightG: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*(kg|g|gr|gramas?)\b/g)) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    weightG.push(m[2] === "kg" ? val * 1000 : val);
+  }
+
+  const lengthCm: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*(metros?|m|cm)\b/g)) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    lengthCm.push(m[2] === "cm" ? val : val * 100);
+  }
+
+  const wattageW: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*w\b/g)) {
+    const val = parseFloat(m[1]);
+    if (Number.isFinite(val) && val >= 5) wattageW.push(val);
+  }
+
+  const batteryV: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*v\b/g)) {
+    const val = parseFloat(m[1]);
+    if (Number.isFinite(val) && val > 0 && val !== 110 && val !== 127 && val !== 220 && val <= 72) {
+      batteryV.push(val);
+    }
+  }
+
+  const storageGb: number[] = [];
+  for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*(gb|tb)\b/g)) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    storageGb.push(m[2] === "tb" ? val * 1024 : val);
+  }
+
+  const counts: Record<string, number[]> = {};
+  const countUnitAlias: Record<string, string> = {
+    galho: "galhos",
+    galhos: "galhos",
+    led: "leds",
+    leds: "leds",
+    peca: "pecas",
+    pecas: "pecas",
+    pcs: "pecas",
+    capa: "capas",
+    capas: "capas",
+    pote: "potes",
+    potes: "potes",
+    frasco: "frascos",
+    frascos: "frascos",
+    roda: "rodas",
+    rodas: "rodas",
+  };
+  for (const m of lower.matchAll(/\b(\d{1,4})\s*(galhos?|leds?|pecas?|pcs|capas?|potes?|frascos?|rodas?)\b/g)) {
+    const val = parseInt(m[1], 10);
+    const key = countUnitAlias[m[2]];
+    if (!key || !Number.isFinite(val) || val <= 0) continue;
+    counts[key] = counts[key] ? [...counts[key], val] : [val];
+  }
+
+  return { capacityMl, weightG, lengthCm, wattageW, batteryV, storageGb, counts };
+}
+
+function hasCloseNumberMatch(a: number[], b: number[], maxRelativeDiff: number): boolean {
+  return a.some((va) =>
+    b.some((vb) => {
+      const maxVal = Math.max(va, vb);
+      return maxVal > 0 && Math.abs(va - vb) / maxVal <= maxRelativeDiff;
+    })
+  );
+}
+
+function hasSpecConflict(shopeeName: string, candidateTitle: string): boolean {
+  const s = extractSpecs(shopeeName);
+  const c = extractSpecs(candidateTitle);
+
+  if (s.capacityMl.length > 0 && c.capacityMl.length > 0 && !hasCloseNumberMatch(s.capacityMl, c.capacityMl, 0.1)) {
+    return true;
+  }
+  if (s.weightG.length > 0 && c.weightG.length > 0 && !hasCloseNumberMatch(s.weightG, c.weightG, 0.1)) {
+    return true;
+  }
+  if (s.lengthCm.length > 0 && c.lengthCm.length > 0 && !hasCloseNumberMatch(s.lengthCm, c.lengthCm, 0.1)) {
+    return true;
+  }
+
+  for (const unit of Object.keys(s.counts)) {
+    if (c.counts[unit]?.length && !hasCloseNumberMatch(s.counts[unit], c.counts[unit], 0.15)) {
+      return true;
+    }
+  }
+
+  if (s.storageGb.length > 0 && c.storageGb.length > 0) {
+    const hasAllShopeeStorage = s.storageGb.every((sv) => c.storageGb.includes(sv));
+    if (!hasAllShopeeStorage) return true;
+  }
+
+  const shopeeNorm = normalize(shopeeName);
+  const isPowerCritical = /\b(patinete|scooter|parafusadeira|furadeira|esmerilhadeira|serra|soprador|aspirador|air fryer|fritadeira|liquidificador|ferro|secador)\b/.test(
+    shopeeNorm
+  );
+
+  if (s.wattageW.length > 0) {
+    if (c.wattageW.length > 0 && !hasCloseNumberMatch(s.wattageW, c.wattageW, 0.1)) {
+      return true;
+    }
+    if (isPowerCritical && c.wattageW.length === 0) {
+      return true;
+    }
+  }
+
+  if (s.batteryV.length > 0) {
+    if (c.batteryV.length > 0 && !hasCloseNumberMatch(s.batteryV, c.batteryV, 0.1)) {
+      return true;
+    }
+    if (isPowerCritical && c.batteryV.length === 0) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function hasSubtypeConflict(shopeeNorm: string, candNorm: string): boolean {
+  // Automático vs lento / manual
+  if (/\bautomatico\b/.test(shopeeNorm) && /\b(lento|manual)\b/.test(candNorm) && !/\bautomatico\b/.test(candNorm)) {
+    return true;
+  }
+  if (/\blento\b/.test(shopeeNorm) && /\bautomatico\b/.test(candNorm) && !/\blento\b/.test(candNorm)) {
+    return true;
+  }
+
+  // Árvore de natal nevada/branca vs slim/tradicional/verde
+  if (/\barvore\b/.test(shopeeNorm) && /\b(nevada|branca)\b/.test(shopeeNorm)) {
+    if (/\b(slim|tradicional|verde)\b/.test(candNorm) && !/\b(nevada|branca)\b/.test(candNorm)) {
+      return true;
+    }
+  }
+
+  // Slim/fina vs volumosa/cheia
+  if (/\b(volumosa|encorpada)\b/.test(shopeeNorm) && /\b(slim|fina)\b/.test(candNorm)) {
+    return true;
+  }
+  if (/\b(slim|fina)\b/.test(shopeeNorm) && /\b(volumosa|encorpada)\b/.test(candNorm)) {
+    return true;
+  }
+
+  // Infantil/criança vs adulto
+  if (/\badulto\b/.test(shopeeNorm) && /\b(infantil|crianca|criancas)\b/.test(candNorm) && !/\badulto\b/.test(candNorm)) {
+    return true;
+  }
+  if (/\b(infantil|crianca|criancas)\b/.test(shopeeNorm) && /\badulto\b/.test(candNorm) && !/\b(infantil|crianca|criancas)\b/.test(candNorm)) {
+    return true;
+  }
+
+  return false;
+}
+
+function matchesTokenOrPlural(token: string, tokenSet: Set<string>): boolean {
+  return (
+    tokenSet.has(token) ||
+    tokenSet.has(`${token}s`) ||
+    (token.endsWith("s") && tokenSet.has(token.slice(0, -1)))
+  );
+}
+
+function hasPrimaryNounMatch(shopeeTokens: string[], candTokens: Set<string>): boolean {
+  const firstNoun = shopeeTokens.find(
+    (t) => !/^\d/.test(t) && t.length >= 3 && !["kit", "combo", "jogo", "conjunto"].includes(t)
+  );
+  if (!firstNoun) return true;
+  if (matchesTokenOrPlural(firstNoun, candTokens)) return true;
+
+  const group = PRIMARY_NOUN_SYNONYM_GROUPS.find((g) => g.some((w) => matchesTokenOrPlural(w, new Set([firstNoun]))));
+  if (group) {
+    return group.some((syn) => matchesTokenOrPlural(syn, candTokens));
+  }
+  return false;
 }
 
 function extractKitQuantity(text: string): number {
@@ -467,56 +817,24 @@ function extractKitQuantity(text: string): number {
   return Number.isFinite(n) && n > 1 ? n : 1;
 }
 
-/**
- * Verificação determinística rigorosa para impedir que um produto da Shopee case
- * com outro modelo, acessório avulso ou kit incompatível no Mercado Livre.
- */
-export function isStrictSameProduct(shopeeName: string, candidateTitle: string): boolean {
+function fixShopeeTranslationQuirks(shopeeName: string): string {
   const coreShopee = stripFreebieSuffixes(shopeeName);
-  const fixedShopee = /fresa|broca|manicure|unha|lixadeira/i.test(coreShopee)
+  return /fresa|broca|manicure|unha|lixadeira/i.test(coreShopee)
     ? coreShopee.replace(/\bprego\b/gi, "unha")
     : coreShopee;
+}
 
-  const shopeeTokens = tokenize(fixedShopee);
-  const candTokens = new Set(tokenize(candidateTitle));
-  if (shopeeTokens.length === 0 || candTokens.size === 0) return false;
-
-  // 1. Pelo menos 1 substantivo principal dentre os 5 primeiros tokens não-numéricos precisa existir no candidato (aceita singular/plural)
-  const headNouns = shopeeTokens.filter((t) => !/^\d/.test(t) && t.length >= 3 && t !== "conjunto").slice(0, 5);
-  const hasHeadMatch = headNouns.some(
-    (h) =>
-      candTokens.has(h) ||
-      candTokens.has(h + "s") ||
-      (h.endsWith("s") && candTokens.has(h.slice(0, -1)))
-  );
-  if (headNouns.length > 0 && !hasHeadMatch) {
-    return false;
-  }
-
-  // 2. Se o produto principal da Shopee especifica um código de modelo curto (ex: g86, d20, a17), o candidato DEVE conter esse código
-  const shopeeModels = extractModelCodes(fixedShopee).filter((m) => m.length <= 5);
-  if (shopeeModels.length > 0) {
-    const hasAllModels = shopeeModels.every((m) => candTokens.has(m));
-    if (!hasAllModels) return false;
-  }
-
-  // 3. Se a Shopee vende um Kit de várias peças/potes (>= 3) e o candidato é 1 unidade avulsa
-  const shopeeQty = extractKitQuantity(fixedShopee);
-  const candQty = extractKitQuantity(candidateTitle);
-  if (shopeeQty >= 3 && candQty === 1 && !/\b(kit|jogo|conjunto)\b/i.test(candidateTitle)) {
-    return false;
-  }
-
-  // 4. Se o produto da Shopee é portátil/recarregável USB/sem fio, não pode casar com aparelho fixo 110V/220V sem USB
+/**
+ * Bloqueia falsos positivos grosseiros entre categorias incompatíveis
+ * (broca avulsa vs máquina, eletrônicos vs almofada/pelúcia/capinha, console vs acessório).
+ */
+export function passesCrossCategoryGuards(shopeeName: string, candidateTitle: string): boolean {
+  const fixedShopee = fixShopeeTranslationQuirks(shopeeName);
   const shopeeNorm = normalize(fixedShopee);
   const candNorm = normalize(candidateTitle);
-  const isShopeeUsbCordless = /\b(usb|recarregavel|sem fio|bateria)\b/.test(shopeeNorm) && !/\b(110v|127v|220v)\b/.test(shopeeNorm);
-  const isCandMainsOnly = /\b(110v|127v|220v)\b/.test(candNorm) && !/\b(usb|recarregavel|sem fio|bivolt)\b/.test(candNorm);
-  if (isShopeeUsbCordless && isCandMainsOnly) {
-    return false;
-  }
+  if (!shopeeNorm || !candNorm) return false;
 
-  // 5. Se o produto da Shopee é apenas a broca/fresa/ponteira de unha (sem motor/pedal), não pode casar com a máquina lixadeira elétrica completa
+  // Broca/fresa/ponteira de unha avulsa não pode casar com máquina lixadeira elétrica completa
   const isShopeeNailBitOnly =
     /\b(broca|brocas|fresa|fresas|ponteira|ponteiras)\b/.test(shopeeNorm) &&
     !/\b(motor|pedal|maquina|aparelho|rpm|bivolt)\b/.test(shopeeNorm);
@@ -525,13 +843,13 @@ export function isStrictSameProduct(shopeeName: string, candidateTitle: string):
     return false;
   }
 
-  // 6. Bloqueia categorias completamente diferentes que compartilham palavras genéricas (ex: "Almofada Pelúcia Controle Video Game")
+  // Bloqueia categorias completamente diferentes que compartilham palavras genéricas
   const nonTechItemRe = /\b(almofada|pelucia|travesseiro|camiseta|caneca|quadro|chaveiro|adesivo|boneco|fantasia|pelicula|capinha)\b/;
   if (!nonTechItemRe.test(shopeeNorm) && nonTechItemRe.test(candNorm)) {
     return false;
   }
 
-  // 7. Se a Shopee vende console / videogame / game stick, não pode casar com suporte, capa, cabo ou controle avulso
+  // Console / videogame / game stick não pode casar com suporte, capa, cabo ou organizador avulso
   const isShopeeConsole =
     /\b(console|videogame|video game|game stick|gamestick|switch|playstation|ps5|ps4|xbox)\b/.test(shopeeNorm) &&
     !/\b(suporte|capa|case|bolsa|cabo|fonte|controle|manete|joystick|organizador)\b/.test(shopeeNorm);
@@ -542,10 +860,124 @@ export function isStrictSameProduct(shopeeName: string, candidateTitle: string):
     return false;
   }
 
+  // Celular/smartphone/tablet/notebook não pode casar com película/capa/carregador/cabo avulso
+  const isShopeeMainDevice =
+    /\b(celular|smartphone|iphone|samsung galaxy|motorola|redmi|poco|tablet|ipad|notebook|laptop)\b/.test(shopeeNorm) &&
+    !/\b(capa|capinha|pelicula|cabo|carregador|suporte|fonte|bateria|tela|display)\b/.test(shopeeNorm);
+  const isCandDeviceAccessory =
+    /\b(capa|capinha|pelicula|cabo|carregador|suporte|fonte|bateria|tela|display)\b/.test(candNorm) &&
+    !/\b(smartphone|celular|notebook|laptop|tablet)\b/.test(candNorm);
+  if (isShopeeMainDevice && isCandDeviceAccessory) {
+    return false;
+  }
+
   return true;
 }
 
-/** Encontra o anúncio do ML comprovadamente em estoque e equivalente ao produto da Shopee, ou null. */
+/**
+ * Verificação para item SIMILAR no Mercado Livre (mesma função/categoria, relaxando marca e código de modelo),
+ * mantendo todas as travas contra acessórios avulsos ou itens de categorias sem relação.
+ */
+export function isSimilarProduct(shopeeName: string, candidateTitle: string): boolean {
+  if (!passesCrossCategoryGuards(shopeeName, candidateTitle)) return false;
+
+  const fixedShopee = fixShopeeTranslationQuirks(shopeeName);
+  const shopeeTokens = tokenize(fixedShopee).filter((t) => !/^\d+$/.test(t) && t.length >= 3);
+  const candTokens = new Set(tokenize(candidateTitle));
+  if (shopeeTokens.length === 0 || candTokens.size === 0) return false;
+
+  const hasSharedMeaningfulToken = shopeeTokens.some(
+    (t) =>
+      candTokens.has(t) ||
+      candTokens.has(t + "s") ||
+      (t.endsWith("s") && candTokens.has(t.slice(0, -1)))
+  );
+
+  if (hasSharedMeaningfulToken) return true;
+  return similarity(fixedShopee, candidateTitle) >= 0.15;
+}
+
+/**
+ * Verificação determinística rigorosa para impedir que um produto da Shopee case
+ * com outro modelo, marca, medida, subtipo, acessório avulso ou kit incompatível no Mercado Livre.
+ */
+export function isStrictSameProduct(shopeeName: string, candidateTitle: string): boolean {
+  const fixedShopee = fixShopeeTranslationQuirks(shopeeName);
+
+  const shopeeTokens = tokenize(fixedShopee);
+  const candTokens = new Set(tokenize(candidateTitle));
+  if (shopeeTokens.length === 0 || candTokens.size === 0) return false;
+
+  // 1. Travas de categorias incompatíveis compartilhadas
+  if (!passesCrossCategoryGuards(fixedShopee, candidateTitle)) {
+    return false;
+  }
+
+  // 2. O substantivo principal (1º termo relevante ou sinônimo equivalente) deve existir no candidato
+  if (!hasPrimaryNounMatch(shopeeTokens, candTokens)) {
+    return false;
+  }
+
+  // 3. Conflito de marcas conhecidas
+  const shopeeBrands = extractKnownBrands(fixedShopee);
+  const candBrands = extractKnownBrands(candidateTitle);
+  if (shopeeBrands.size > 0) {
+    const hasSharedBrand = Array.from(shopeeBrands).some((b) => candBrands.has(b));
+    if (!hasSharedBrand) return false;
+    const hasConflictingBrand = Array.from(candBrands).some((b) => !shopeeBrands.has(b));
+    if (hasConflictingBrand) return false;
+  }
+
+  // 4. Códigos de modelo alfanuméricos curtos (ex: g86, d20, a17, m140)
+  const shopeeModels = extractModelCodes(fixedShopee).filter((m) => m.length <= 6);
+  const candModels = extractModelCodes(candidateTitle).filter((m) => m.length <= 6);
+  const candModelSet = new Set(candModels);
+  if (shopeeModels.length > 0) {
+    const hasAllModels = shopeeModels.every((m) => candModelSet.has(m) || candTokens.has(m));
+    if (!hasAllModels) return false;
+  } else if (shopeeBrands.size === 0 && candModels.length > 0) {
+    // Produto genérico na Shopee não deve casar com modelo específico de outra marca no ML (ex: MESTRI M-140)
+    return false;
+  }
+
+  // 5. Conflito de especificações numéricas (capacidade, peso, comprimento, galhos/LEDs/peças, GB/TB, W, V de bateria)
+  if (hasSpecConflict(fixedShopee, candidateTitle)) {
+    return false;
+  }
+
+  // 6. Kit vs unidade avulsa (em ambas as direções)
+  const shopeeQty = extractKitQuantity(fixedShopee);
+  const candQty = extractKitQuantity(candidateTitle);
+  if (shopeeQty >= 3 && candQty === 1 && !/\b(kit|jogo|conjunto)\b/i.test(candidateTitle)) {
+    return false;
+  }
+  if (shopeeQty === 1 && !/\b(kit|jogo|conjunto)\b/i.test(fixedShopee) && candQty >= 3) {
+    return false;
+  }
+
+  // 7. Subtipo/variante incompatível (automático vs lento, nevada vs slim, infantil vs adulto)
+  const shopeeNorm = normalize(fixedShopee);
+  const candNorm = normalize(candidateTitle);
+  if (hasSubtypeConflict(shopeeNorm, candNorm)) {
+    return false;
+  }
+
+  // 8. Portátil/recarregável USB/sem fio não pode casar com aparelho fixo 110V/220V sem USB
+  const isShopeeUsbCordless =
+    /\b(usb|recarregavel|sem fio|bateria)\b/.test(shopeeNorm) && !/\b(110v|127v|220v)\b/.test(shopeeNorm);
+  const isCandMainsOnly =
+    /\b(110v|127v|220v)\b/.test(candNorm) && !/\b(usb|recarregavel|sem fio|bivolt)\b/.test(candNorm);
+  if (isShopeeUsbCordless && isCandMainsOnly) {
+    return false;
+  }
+
+  // 9. Piso mínimo de similaridade lexical
+  const hasExactModelMatch = shopeeModels.length > 0;
+  const minLexicalScore = hasExactModelMatch ? 0.4 : 0.48;
+  return similarity(fixedShopee, candidateTitle) >= minLexicalScore;
+}
+
+/** Encontra o anúncio do ML comprovadamente em estoque, com preço real e equivalente exato ao produto da Shopee, ou null. */
 export async function findBestMatch(name: string, shopeePrice?: number | null): Promise<MLMatch | null> {
   const query = buildQuery(name);
   if (!query) return null;
@@ -565,11 +997,13 @@ export async function findBestMatch(name: string, shopeePrice?: number | null): 
   let best: MLMatch | null = null;
 
   for (const c of candidates) {
+    // Exige preço real da API do Mercado Livre
+    if (!c.price || c.price <= 0) continue;
     if (!isStrictSameProduct(name, c.title)) continue;
 
-    if (c.price && c.price > 0 && shopeePrice && shopeePrice > 0) {
+    if (shopeePrice && shopeePrice > 0) {
       const ratio = c.price / shopeePrice;
-      if (ratio < 0.35 || ratio > 3.0) continue;
+      if (ratio < 0.4 || ratio > 2.6) continue;
     }
     const score = similarity(name, c.title);
     if (score >= MIN_MATCH_SCORE && (!best || score > best.score)) {

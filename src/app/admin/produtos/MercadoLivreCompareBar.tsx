@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, ExternalLink, RefreshCw, Settings, ShieldAlert, Sparkles } from "lucide-react";
+import { ExternalLink, Settings, Trash2 } from "lucide-react";
 
 interface Status {
   configured: boolean;
@@ -26,6 +26,7 @@ export function MercadoLivreCompareBar() {
   const [toolInput, setToolInput] = useState("");
   const [manualTokenInput, setManualTokenInput] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [configSuccess, setConfigSuccess] = useState(false);
   const [urlMessage, setUrlMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [copiedUri, setCopiedUri] = useState(false);
@@ -66,7 +67,40 @@ export function MercadoLivreCompareBar() {
 
   const addLog = (msg: string) => setLog((l) => [msg, ...l].slice(0, 15));
 
+  const handleClearLegacy = async () => {
+    if (
+      !window.confirm(
+        "Isso vai limpar os matches automáticos antigos do Mercado Livre (preservando links de afiliado colados manualmente) para reavaliar tudo com o novo motor exato. Continuar?"
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    try {
+      const res = await fetch("/api/admin/mercadolivre/compare", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        addLog(`🧹 ${Number(data.cleared || 0).toLocaleString("pt-BR")} produtos limpos e prontos para reavaliação exata.`);
+        await loadStatus();
+      } else {
+        addLog(`❌ ${data.error || `Erro ao limpar (${res.status})`}`);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "erro desconhecido";
+      addLog(`❌ Falha ao limpar: ${msg}`);
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const run = async () => {
+    if (status && !status.hasRefreshToken) {
+      addLog("⚠️ Conecte sua Conta Mercado Livre (OAuth) primeiro para liberar a busca de preços reais na API (sem OAuth o ML bloqueia com 403).");
+    }
+    if (status && status.total > 0 && status.checked >= status.total) {
+      addLog("ℹ️ Todos os produtos já foram verificados. Clique em 'Limpar Antigos' para zerar os dados legados e reavaliar com o novo motor exato.");
+      return;
+    }
     setRunning(true);
     stopRef.current = false;
     let done = 0;
@@ -267,21 +301,44 @@ export function MercadoLivreCompareBar() {
               Parar
             </button>
           ) : (
-            <button
-              onClick={run}
-              style={{
-                background: "#2D3277",
-                color: "#fff",
-                border: "none",
-                padding: "8px 16px",
-                borderRadius: "12px",
-                fontWeight: 800,
-                cursor: "pointer",
-                boxShadow: "0 2px 8px rgba(45,50,119,0.3)",
-              }}
-            >
-              Comparar Preços
-            </button>
+            <>
+              <button
+                onClick={handleClearLegacy}
+                disabled={clearing}
+                title="Limpar matches antigos/legados do ML para reavaliar com o motor exato"
+                style={{
+                  background: "#fff",
+                  color: "#b91c1c",
+                  border: "1px solid #fca5a5",
+                  padding: "8px 12px",
+                  borderRadius: "12px",
+                  fontWeight: 700,
+                  fontSize: "0.82rem",
+                  cursor: clearing ? "wait" : "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                }}
+              >
+                <Trash2 size={14} /> {clearing ? "Limpando..." : "Limpar Antigos"}
+              </button>
+              <button
+                onClick={run}
+                disabled={clearing}
+                style={{
+                  background: "#2D3277",
+                  color: "#fff",
+                  border: "none",
+                  padding: "8px 16px",
+                  borderRadius: "12px",
+                  fontWeight: 800,
+                  cursor: clearing ? "not-allowed" : "pointer",
+                  boxShadow: "0 2px 8px rgba(45,50,119,0.3)",
+                }}
+              >
+                Comparar Preços
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -22,8 +22,11 @@ interface LiveShopeeProduct {
   discountRate?: number | null;
   imageUrl: string;
   affiliateLink: string;
+  mlTitle?: string | null;
   mlPrice?: number | null;
   mlLink?: string | null;
+  mlAffiliateLink?: string | null;
+  mlMatchScore?: number | null;
   mlCheckedAt?: string | null;
   sales: number;
   ratingStar: number;
@@ -422,6 +425,10 @@ export default function SearchContent() {
                               origin="search"
                               shopeePrice={item.price}
                               mlPrice={item.mlPrice ?? null}
+                              mlTitle={item.mlTitle ?? null}
+                              mlMatchScore={item.mlMatchScore ?? null}
+                              mlAffiliateLink={item.mlAffiliateLink ?? null}
+                              mlDirectUrl={item.mlLink || undefined}
                               mlCheckedAt={item.mlCheckedAt || null}
                               productName={item.name}
                               shopeeDirectUrl={item.affiliateLink || undefined}

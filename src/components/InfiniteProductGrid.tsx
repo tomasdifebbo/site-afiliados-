@@ -15,8 +15,11 @@ export interface ProductItem {
   discountRate?: number | null;
   sales?: number | null;
   ratingStar?: number | null;
+  mlTitle?: string | null;
   mlPrice?: number | null;
   mlLink?: string | null;
+  mlAffiliateLink?: string | null;
+  mlMatchScore?: number | null;
   mlCheckedAt?: string | null;
   category?: {
     name: string;
@@ -393,6 +396,9 @@ export default function InfiniteProductGrid({
                   origin={categorySlug || "grid"}
                   shopeePrice={product.price}
                   mlPrice={product.mlPrice ?? null}
+                  mlTitle={product.mlTitle ?? null}
+                  mlMatchScore={product.mlMatchScore ?? null}
+                  mlAffiliateLink={product.mlAffiliateLink ?? null}
                   mlCheckedAt={product.mlCheckedAt || null}
                   mlDirectUrl={product.mlLink || undefined}
                   productName={product.name}

@@ -776,8 +776,32 @@ a {
   min-width: 0;
 }
 .pc-option:hover { transform: translateY(-1px); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.08); }
-.pc-store { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; }
+.pc-store {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.pc-similar-tag {
+  display: inline-block;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 0.5rem;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+}
 .pc-price { font-size: 0.92rem; font-weight: 900; white-space: nowrap; }
+.pc-price-loading { font-size: 0.75rem; font-weight: 700; color: #64748b; }
+.pc-price-label { font-size: 0.72rem; font-weight: 800; color: #2d3277; line-height: 1.15; white-space: normal; text-align: center; }
 .pc-shopee .pc-store { color: #ee4d2d; }
 .pc-ml .pc-store { color: #2d3277; }
 .pc-shopee.pc-best { border-color: #ee4d2d; background: #fff4f1; }
@@ -812,6 +836,17 @@ a {
   color: #64748b;
   font-weight: 500;
 }
+.pc-similar-title {
+  grid-column: 1 / -1;
+  font-size: 0.63rem;
+  font-weight: 600;
+  color: #475569;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px;
+}
 .pc-condition-badge {
   display: inline-flex;
   align-items: center;
@@ -844,3 +879,5 @@ a {
 .price-compare-lg .pc-price { font-size: 1.5rem; }
 .price-compare-lg .pc-badge { font-size: 0.7rem; top: -11px; padding: 3px 10px; }
 .price-compare-lg .pc-saving { font-size: 0.85rem; }
+.price-compare-lg .pc-similar-tag { font-size: 0.62rem; padding: 2px 6px; }
+.price-compare-lg .pc-similar-title { font-size: 0.78rem; }
