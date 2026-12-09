@@ -7,16 +7,17 @@ const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://achadinhosdodia.com.br"),
-  title: "Achadinhos do Dia | Melhores Ofertas Shopee, Amazon e Mais",
-  description: "Curadoria diária dos produtos mais úteis, baratos e virais da internet. Economize tempo e dinheiro com nossos achadinhos.",
-  keywords: ["ofertas", "achadinhos", "shopee", "promoção", "descontos", "produtos baratos"],
+  title: "Achadinhos do Dia | Melhores Ofertas Shopee, Mercado Livre e Mais",
+  description:
+    "Curadoria diária dos produtos mais úteis, baratos e virais da internet. Compare preços entre Shopee e Mercado Livre e economize.",
+  keywords: ["ofertas", "achadinhos", "shopee", "mercado livre", "promoção", "descontos", "produtos baratos"],
   icons: {
     icon: "/logo.png",
     shortcut: "/logo.png",
     apple: "/logo.png",
   },
   openGraph: {
-    title: "Achadinhos do Dia | Melhores Ofertas Shopee e Mais",
+    title: "Achadinhos do Dia | Melhores Ofertas Shopee e Mercado Livre",
     description: "Curadoria diária dos produtos mais úteis, baratos e virais da internet.",
     images: [{ url: "/logo.png", width: 800, height: 800, alt: "Achadinhos do Dia" }],
   },
@@ -35,93 +36,192 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <body className={`${inter.variable} ${outfit.variable}`}>
-        <header className="glass shadow-premium" style={{ position: 'sticky', top: 0, zIndex: 50, borderBottom: '1px solid hsl(var(--border))' }}>
-          <div className="container" style={{ height: '70px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <a href="/" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0, textDecoration: 'none' }}>
+        <header className="glass" style={{ position: "sticky", top: 0, zIndex: 50 }}>
+          <div
+            className="container"
+            style={{
+              height: "72px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "1rem",
+            }}
+          >
+            <a
+              href="/"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "11px",
+                flexShrink: 0,
+                textDecoration: "none",
+              }}
+            >
               <img
                 src="/logo.png"
                 alt="Logo Achadinhos do Dia"
                 style={{
-                  width: '44px',
-                  height: '44px',
-                  borderRadius: '50%',
-                  objectFit: 'cover',
-                  border: '2px solid #0066FF',
-                  boxShadow: '0 0 12px rgba(0, 102, 255, 0.35)',
+                  width: "44px",
+                  height: "44px",
+                  borderRadius: "50%",
+                  objectFit: "cover",
+                  border: "2px solid rgba(255, 90, 31, 0.35)",
+                  boxShadow: "0 4px 14px rgba(15, 23, 42, 0.12)",
                   flexShrink: 0,
                 }}
               />
-              <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-                <h1 className="header-logo-text" style={{ fontFamily: 'var(--font-outfit)', fontSize: '1.45rem', fontWeight: 900, color: 'hsl(var(--secondary))', margin: 0, letterSpacing: '-0.02em' }}>
-                  Achadinhos <span style={{ color: 'hsl(var(--primary))' }}>do Dia</span>
-                </h1>
-                <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Ofertas Incríveis
+              <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.12 }}>
+                <span
+                  className="header-logo-text"
+                  style={{
+                    fontFamily: "var(--font-outfit)",
+                    fontSize: "1.42rem",
+                    fontWeight: 900,
+                    color: "#0f172a",
+                    margin: 0,
+                    letterSpacing: "-0.03em",
+                  }}
+                >
+                  Achadinhos <span style={{ color: "#ff5a1f" }}>do Dia</span>
+                </span>
+                <span
+                  style={{
+                    fontSize: "0.64rem",
+                    fontWeight: 800,
+                    color: "#f59e0b",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                  }}
+                >
+                  Ofertas Verificadas
                 </span>
               </div>
             </a>
 
-            <nav className="header-nav" style={{ display: 'flex', gap: '2rem', flexShrink: 0 }}>
-              <a href="/" style={{ fontWeight: 600 }}>Home</a>
-              <a href="/categorias" style={{ fontWeight: 600 }}>Categorias</a>
-              <a href="/blog" style={{ fontWeight: 600 }}>Blog</a>
+            <nav className="header-nav" style={{ display: "flex", gap: "0.4rem", flexShrink: 0, alignItems: "center" }}>
+              <a href="/" className="nav-pill">
+                Home
+              </a>
+              <a href="/categorias" className="nav-pill">
+                Categorias
+              </a>
+              <a href="/blog" className="nav-pill">
+                Blog
+              </a>
             </nav>
           </div>
         </header>
 
         <main>{children}</main>
 
-        <footer style={{ backgroundColor: 'hsl(var(--card))', borderTop: '1px solid hsl(var(--border))', padding: '4rem 0 2rem' }}>
+        <footer className="site-footer">
           <div className="container">
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '3rem', marginBottom: '3rem' }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                gap: "2.5rem",
+                marginBottom: "3rem",
+              }}
+            >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '1rem' }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "1rem" }}>
                   <img
                     src="/logo.png"
                     alt="Logo Achadinhos do Dia"
                     style={{
-                      width: '46px',
-                      height: '46px',
-                      borderRadius: '50%',
-                      objectFit: 'cover',
-                      border: '2px solid #0066FF',
-                      boxShadow: '0 0 10px rgba(0, 102, 255, 0.35)',
-                      flexShrink: 0
+                      width: "46px",
+                      height: "46px",
+                      borderRadius: "50%",
+                      objectFit: "cover",
+                      border: "2px solid rgba(255, 90, 31, 0.55)",
+                      boxShadow: "0 4px 16px rgba(255, 90, 31, 0.25)",
+                      flexShrink: 0,
                     }}
                   />
                   <div>
-                    <h3 style={{ fontFamily: 'var(--font-outfit)', margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>Achadinhos do Dia</h3>
-                    <span style={{ fontSize: '0.74rem', color: '#f59e0b', fontWeight: 700 }}>Tudo o que você precisa em um só lugar</span>
+                    <h3
+                      style={{
+                        fontFamily: "var(--font-outfit)",
+                        margin: 0,
+                        fontSize: "1.25rem",
+                        fontWeight: 800,
+                        color: "#ffffff",
+                        letterSpacing: "-0.02em",
+                      }}
+                    >
+                      Achadinhos do Dia
+                    </h3>
+                    <span style={{ fontSize: "0.74rem", color: "#fbbf24", fontWeight: 700 }}>
+                      Curadoria diária de ofertas
+                    </span>
                   </div>
                 </div>
-                <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: '0.9rem' }}>
-                  Sua curadoria diária de produtos incríveis com os melhores preços da internet.
+                <p style={{ color: "#94a3b8", fontSize: "0.9rem", lineHeight: 1.6 }}>
+                  Sua curadoria diária de produtos úteis e virais com comparação entre Shopee e Mercado Livre.
                 </p>
               </div>
               <div>
-                <h4 style={{ marginBottom: '1rem' }}>Links Úteis</h4>
-                <ul style={{ listStyle: 'none', display: 'grid', gap: '0.5rem', fontSize: '0.9rem' }}>
-                  <li><a href="/sobre">Sobre Nós</a></li>
-                  <li><a href="/privacidade">Política de Privacidade</a></li>
-                  <li><a href="/termos">Termos de Uso</a></li>
+                <h4 style={{ marginBottom: "1rem", color: "#ffffff", fontSize: "0.95rem", fontWeight: 800 }}>
+                  Links Úteis
+                </h4>
+                <ul style={{ listStyle: "none", display: "grid", gap: "0.6rem", fontSize: "0.9rem" }}>
+                  <li>
+                    <a href="/sobre">Sobre Nós</a>
+                  </li>
+                  <li>
+                    <a href="/privacidade">Política de Privacidade</a>
+                  </li>
+                  <li>
+                    <a href="/termos">Termos de Uso</a>
+                  </li>
                 </ul>
               </div>
               <div>
-                <h4 style={{ marginBottom: '1rem' }}>Redes Sociais</h4>
-                <ul style={{ listStyle: 'none', display: 'grid', gap: '0.5rem', fontSize: '0.9rem' }}>
-                  <li><a href="#">Instagram</a></li>
-                  <li><a href="#">TikTok</a></li>
+                <h4 style={{ marginBottom: "1rem", color: "#ffffff", fontSize: "0.95rem", fontWeight: 800 }}>
+                  Redes Sociais
+                </h4>
+                <ul style={{ listStyle: "none", display: "grid", gap: "0.6rem", fontSize: "0.9rem" }}>
+                  <li>
+                    {process.env.NEXT_PUBLIC_INSTAGRAM_URL ? (
+                      <a href={process.env.NEXT_PUBLIC_INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
+                        Instagram
+                      </a>
+                    ) : (
+                      <span style={{ color: "#64748b" }}>Instagram (em breve)</span>
+                    )}
+                  </li>
+                  <li>
+                    {process.env.NEXT_PUBLIC_TIKTOK_URL ? (
+                      <a href={process.env.NEXT_PUBLIC_TIKTOK_URL} target="_blank" rel="noopener noreferrer">
+                        TikTok
+                      </a>
+                    ) : (
+                      <span style={{ color: "#64748b" }}>TikTok (em breve)</span>
+                    )}
+                  </li>
                 </ul>
               </div>
             </div>
-            <div style={{ borderTop: '1px solid hsl(var(--border))', paddingTop: '2rem', display: 'flex', flexDirection: 'column', gap: '1rem', textAlign: 'center', fontSize: '0.8rem', color: 'hsl(var(--muted-foreground))' }}>
-              <p style={{ maxWidth: '850px', margin: '0 auto', lineHeight: 1.6 }}>
-                <strong>Aviso de Isenção e Afiliados:</strong> O Achadinhos do Dia é um portal independente de conteúdo e curadoria de ofertas. Participamos do Programa de Afiliados da Shopee e de outras plataformas parceiras. Isso significa que podemos receber uma pequena comissão caso você realize uma compra através dos nossos links recomendados, sem nenhum custo extra para você. Os preços, condições de frete, disponibilidade de estoque e garantias são de responsabilidade exclusiva dos lojistas e da plataforma oficial da Shopee, podendo sofrer alterações a qualquer momento.
+            <div
+              style={{
+                borderTop: "1px solid rgba(148, 163, 184, 0.16)",
+                paddingTop: "2rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.85rem",
+                textAlign: "center",
+                fontSize: "0.78rem",
+                color: "#94a3b8",
+              }}
+            >
+              <p style={{ maxWidth: "850px", margin: "0 auto", lineHeight: 1.65 }}>
+                <strong style={{ color: "#e2e8f0" }}>Aviso de Isenção e Afiliados:</strong> O Achadinhos do Dia é um
+                portal independente de curadoria de ofertas. Participamos dos Programas de Afiliados da Shopee, Mercado
+                Livre e plataformas parceiras, podendo receber uma comissão sem custo adicional para você. Preços,
+                frete e disponibilidade são de responsabilidade dos respectivos lojistas e plataformas.
               </p>
-              <p style={{ fontSize: '0.75rem', opacity: 0.8 }}>
-                Shopee é uma marca registrada de sua respectiva proprietária. Este site não é afiliado institucionalmente à Shopee além da participação no programa de marketing de afiliados oficial.
-              </p>
-              <div>
+              <div style={{ color: "#64748b", fontWeight: 600 }}>
                 © {new Date().getFullYear()} Achadinhos do Dia. Todos os direitos reservados.
               </div>
             </div>

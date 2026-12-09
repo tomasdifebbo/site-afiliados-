@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { Search, TrendingUp, Sparkles } from "lucide-react";
+import { Flame, ShieldCheck, ArrowLeftRight } from "lucide-react";
 import InfiniteProductGrid from "@/components/InfiniteProductGrid";
 import { ShopeeHeroBanner, CategoryTopProduct } from "@/components/ShopeeHeroBanner";
 import { ShopeeFlashDeals, FlashDealProduct } from "@/components/ShopeeFlashDeals";
@@ -121,28 +121,46 @@ export default async function Home() {
   }));
 
   return (
-    <div style={{ backgroundColor: "#f5f5f5", minHeight: "100vh", paddingBottom: "4rem" }}>
-      {/* Container Principal com Estilo Shopee */}
-      <div className="container" style={{ paddingTop: "1.25rem" }}>
-        {/* Barra de Busca Shopee em Destaque no Topo */}
-        <div style={{ marginBottom: "1.25rem" }}>
+    <div
+      style={{
+        background: "linear-gradient(180deg, #fff7f2 0%, #f6f7fb 280px, #f6f7fb 100%)",
+        minHeight: "100vh",
+        paddingBottom: "4rem",
+      }}
+    >
+      {/* Container Principal */}
+      <div className="container" style={{ paddingTop: "1.5rem" }}>
+        {/* Barra de Busca em Destaque + Faixa de Confiança */}
+        <div style={{ marginBottom: "1.5rem" }}>
           <ShopeeSearchBar />
+          <div className="trust-strip">
+            <span className="trust-pill">
+              <Flame size={13} color="#ff5a1f" /> Ofertas verificadas diariamente
+            </span>
+            <span className="trust-pill">
+              <ArrowLeftRight size={13} color="#2d3277" /> Comparação Shopee × Mercado Livre
+            </span>
+            <span className="trust-pill">
+              <ShieldCheck size={13} color="#16a34a" /> Links oficiais de lojas
+            </span>
+          </div>
         </div>
 
         {/* Banner Hero com Produtos Mais Procurados por Categoria (Largura Total) */}
         <ShopeeHeroBanner topProductsByCategory={topProductsByCategory} />
 
-        {/* Seção Ofertas Relâmpago Clone Shopee com Timer Regressivo e Barra de Fogo */}
+        {/* Seção Ofertas Relâmpago com Timer Regressivo */}
         <ShopeeFlashDeals products={flashDealsProducts} />
 
         {/* Barra de Categorias Rápidas */}
         <div
           style={{
             backgroundColor: "#fff",
-            padding: "0.75rem 0.85rem",
-            borderRadius: "6px",
-            marginBottom: "1rem",
-            boxShadow: "0 1px 4px 0 rgba(0,0,0,0.05)",
+            padding: "1rem 1.15rem",
+            borderRadius: "18px",
+            marginBottom: "1.25rem",
+            border: "1px solid rgba(15, 23, 42, 0.06)",
+            boxShadow: "0 4px 20px -6px rgba(15, 23, 42, 0.05)",
           }}
         >
           <div
@@ -150,17 +168,25 @@ export default async function Home() {
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              marginBottom: "0.75rem",
+              marginBottom: "0.85rem",
             }}
           >
-            <span style={{ fontSize: "0.95rem", fontWeight: 800, color: "#333", textTransform: "uppercase" }}>
+            <span
+              style={{
+                fontFamily: "var(--font-outfit)",
+                fontSize: "1rem",
+                fontWeight: 800,
+                color: "#0f172a",
+                letterSpacing: "-0.01em",
+              }}
+            >
               Navegar por Categorias
             </span>
             <a
               href="/categorias"
-              style={{ fontSize: "0.82rem", color: "#ee4d2d", fontWeight: 700, textDecoration: "none" }}
+              style={{ fontSize: "0.82rem", color: "#ff5a1f", fontWeight: 700, textDecoration: "none" }}
             >
-              Ver Todas ({categories.length})
+              Ver todas ({categories.length}) →
             </a>
           </div>
 
@@ -174,28 +200,10 @@ export default async function Home() {
             }}
           >
             {categories.map((cat) => (
-              <a
-                key={cat.id}
-                href={`/categoria/${cat.slug}`}
-                style={{
-                  padding: "6px 14px",
-                  borderRadius: "20px",
-                  backgroundColor: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  color: "#334155",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  textDecoration: "none",
-                  whiteSpace: "nowrap",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  transition: "all 0.15s ease",
-                }}
-              >
+              <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
                 <span>{cat.name}</span>
                 <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
-                  ({cat._count.products})
+                  {cat._count.products}
                 </span>
               </a>
             ))}
@@ -207,31 +215,63 @@ export default async function Home() {
           <div
             style={{
               display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
               justifyContent: "space-between",
-              marginBottom: "1rem",
-              borderBottom: "2px solid #ee4d2d",
-              paddingBottom: "0.75rem",
+              gap: "0.75rem",
+              marginBottom: "1.25rem",
+              paddingBottom: "0.9rem",
+              borderBottom: "1px solid rgba(15, 23, 42, 0.08)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span style={{ color: "#ee4d2d", fontWeight: 900, fontSize: "1.15rem", textTransform: "uppercase" }}>
-                DESCOBERTAS DO DIA
-              </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span
                 style={{
-                  backgroundColor: "#ee4d2d",
-                  color: "#fff",
-                  fontSize: "0.7rem",
-                  fontWeight: 800,
-                  padding: "2px 6px",
-                  borderRadius: "4px",
+                  width: "10px",
+                  height: "24px",
+                  borderRadius: "999px",
+                  background: "linear-gradient(180deg, #ff5a1f 0%, #f59e0b 100%)",
+                  display: "inline-block",
+                }}
+              />
+              <h2
+                style={{
+                  fontFamily: "var(--font-outfit)",
+                  color: "#0f172a",
+                  fontWeight: 900,
+                  fontSize: "1.3rem",
+                  letterSpacing: "-0.02em",
+                  margin: 0,
                 }}
               >
-                OFICIAL
+                Descobertas do Dia
+              </h2>
+              <span
+                style={{
+                  backgroundColor: "#fff1ec",
+                  color: "#ee4d2d",
+                  border: "1px solid rgba(238, 77, 45, 0.2)",
+                  fontSize: "0.68rem",
+                  fontWeight: 800,
+                  padding: "3px 9px",
+                  borderRadius: "999px",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.04em",
+                }}
+              >
+                Curadoria
               </span>
             </div>
-            <span style={{ fontSize: "0.82rem", color: "#64748b", fontWeight: 600 }}>
+            <span
+              style={{
+                fontSize: "0.8rem",
+                color: "#475569",
+                fontWeight: 700,
+                background: "#f1f5f9",
+                padding: "5px 12px",
+                borderRadius: "999px",
+              }}
+            >
               {totalProducts.toLocaleString("pt-BR")} achadinhos disponíveis
             </span>
           </div>
