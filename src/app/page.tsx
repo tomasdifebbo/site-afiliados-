@@ -7,6 +7,15 @@ import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
 
 export const dynamic = "force-dynamic";
 
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 export default async function Home() {
   // 1. Buscar categorias com contagem de produtos
   const categories = await prisma.category.findMany({
@@ -59,7 +68,7 @@ export default async function Home() {
       { sales: "desc" },
       { createdAt: "desc" },
     ],
-    take: 48,
+    take: 96,
     select: {
       id: true,
       name: true,
@@ -110,15 +119,18 @@ export default async function Home() {
     (p): p is CategoryTopProduct => p !== null
   );
 
-  const flashDealsProducts: FlashDealProduct[] = flashDealsRaw.map((p) => ({
-    id: p.id,
-    name: p.name,
-    slug: p.slug,
-    price: p.price ?? 0,
-    imageUrl: p.imageUrl,
-    discountRate: p.discountRate,
-    sales: p.sales,
-  }));
+  const flashDealsProducts: FlashDealProduct[] = shuffleArray(flashDealsRaw)
+    .slice(0, 24)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      slug: p.slug,
+      price: p.price ?? 0,
+      imageUrl: p.imageUrl,
+      videoUrl: p.videoUrl,
+      discountRate: p.discountRate,
+      sales: p.sales,
+    }));
 
   return (
     <div

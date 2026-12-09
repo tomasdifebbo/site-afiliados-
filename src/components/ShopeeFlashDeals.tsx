@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ChevronRight, ChevronLeft, ShieldCheck, Zap, Video, Clock } from "lucide-react";
 import { formatBRLValue } from "./priceFormat";
 
@@ -25,7 +25,6 @@ function formatSalesShort(sales: number): string {
 }
 
 export function ShopeeFlashDeals({ products }: ShopeeFlashDealsProps) {
-  const [slotIndex, setSlotIndex] = useState(() => Math.floor(new Date().getHours() / 2));
   const [timeLeft, setTimeLeft] = useState<{ hours: string; minutes: string; seconds: string }>({
     hours: "01",
     minutes: "59",
@@ -36,21 +35,12 @@ export function ShopeeFlashDeals({ products }: ShopeeFlashDealsProps) {
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
 
-  const displayedProducts = useMemo(() => {
-    if (!products || products.length <= 6) return products;
-    const offset = (slotIndex * 6) % products.length;
-    return [...products.slice(offset), ...products.slice(0, offset)];
-  }, [products, slotIndex]);
-
   useEffect(() => {
     const updateTimer = () => {
       const now = new Date();
       const currentSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
       const slotSeconds = 2 * 3600;
       const remainingSeconds = slotSeconds - (currentSeconds % slotSeconds);
-
-      const currentSlot = Math.floor(now.getHours() / 2);
-      setSlotIndex((prev) => (prev !== currentSlot ? currentSlot : prev));
 
       const h = Math.floor(remainingSeconds / 3600);
       const m = Math.floor((remainingSeconds % 3600) / 60);
@@ -262,7 +252,7 @@ export function ShopeeFlashDeals({ products }: ShopeeFlashDealsProps) {
             scrollbarWidth: "none",
           }}
         >
-          {displayedProducts.map((item) => {
+          {products.map((item) => {
             const hasDiscount = Boolean(item.discountRate && item.discountRate > 0);
 
             return (
