@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ShieldCheck, Sparkles, ChevronLeft, ChevronRight } from "lucide-react";
+import { ShieldCheck, Lock, Star, ArrowRight, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { formatBRLValue } from "./priceFormat";
 
 export interface CategoryTopProduct {
   categoryName: string;
@@ -19,22 +20,31 @@ interface ShopeeHeroBannerProps {
   topProductsByCategory: CategoryTopProduct[];
 }
 
+function formatCompactSales(sales: number): string {
+  if (sales >= 1000) {
+    return `+${(sales / 1000).toFixed(1).replace(".", ",")}k vendidos`;
+  }
+  return `+${sales} vendidos`;
+}
+
 export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  // Troca automática de banner a cada 4.5 segundos
   useEffect(() => {
     if (!topProductsByCategory || topProductsByCategory.length === 0) return;
     const timer = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % topProductsByCategory.length);
-    }, 4500);
+    }, 5500);
     return () => clearInterval(timer);
   }, [topProductsByCategory]);
 
   if (!topProductsByCategory || topProductsByCategory.length === 0) return null;
 
   const current = topProductsByCategory[currentIndex];
-  const oldPrice = current.price * (1 + (current.discountRate || 25) / 100);
+  const hasRealDiscount = Boolean(current.discountRate && current.discountRate > 0);
+  const oldPrice = hasRealDiscount
+    ? current.price / (1 - Math.min(current.discountRate!, 85) / 100)
+    : null;
 
   const prevSlide = () => {
     setCurrentIndex((prev) => (prev === 0 ? topProductsByCategory.length - 1 : prev - 1));
@@ -45,10 +55,8 @@ export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProp
   };
 
   return (
-    <div style={{ width: "100%", marginBottom: "1rem" }}>
-      {/* Banner Principal em Largura Total (100% Width) */}
+    <div style={{ width: "100%", marginBottom: "1.25rem" }}>
       <div className="shopee-hero-container">
-        {/* Conteúdo Responsivo do Banner */}
         <div className="shopee-hero-inner">
           {/* Produto em Destaque */}
           <div className="shopee-hero-product">
@@ -60,7 +68,7 @@ export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProp
                   width: "100%",
                   height: "100%",
                   objectFit: "cover",
-                  borderRadius: "6px",
+                  borderRadius: "10px",
                 }}
               />
             </div>
@@ -68,30 +76,85 @@ export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProp
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="shopee-hero-badge">
                 <Sparkles size={12} />
-                <span>{current.categoryName.toUpperCase()} • DESTAQUE</span>
+                <span>{current.categoryName} · Destaque verificado</span>
               </div>
 
-              <h2 className="shopee-hero-title">
-                {current.productName}
-              </h2>
+              <h2 className="shopee-hero-title">{current.productName}</h2>
 
-              {/* Caixa de Preço estilo Shopee */}
-              <div style={{ display: "flex", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
-                <span style={{ fontSize: "0.85rem", textDecoration: "line-through", color: "rgba(255,255,255,0.7)" }}>
-                  R$ {oldPrice.toFixed(2).replace(".", ",")}
+              {/* Provas reais de confiança (avaliação e vendas) */}
+              {(current.ratingStar || (current.sales && current.sales > 0)) && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                    marginBottom: "0.55rem",
+                    fontSize: "0.78rem",
+                    color: "#cbd5e1",
+                    fontWeight: 600,
+                  }}
+                >
+                  {current.ratingStar && current.ratingStar > 0 ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "#fbbf24", fontWeight: 800 }}>
+                      <Star size={13} fill="#fbbf24" color="#fbbf24" />
+                      {current.ratingStar.toFixed(1)}
+                    </span>
+                  ) : null}
+                  {current.sales && current.sales > 0 ? (
+                    <span>{formatCompactSales(current.sales)}</span>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Preço limpo e legível */}
+              <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>
+                {oldPrice && (
+                  <span style={{ fontSize: "0.85rem", textDecoration: "line-through", color: "#94a3b8", fontWeight: 600 }}>
+                    De R$ {formatBRLValue(oldPrice)}
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontFamily: "var(--font-outfit)",
+                    fontSize: "1.65rem",
+                    fontWeight: 900,
+                    color: "#ffffff",
+                    letterSpacing: "-0.02em",
+                  }}
+                >
+                  R$ {formatBRLValue(current.price)}
                 </span>
-                <span style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>
-                  POR <strong style={{ color: "#ffeb3b", fontSize: "1.4rem", fontWeight: 900 }}>R$ {current.price.toFixed(2).replace(".", ",")}</strong>
-                </span>
+                {hasRealDiscount && (
+                  <span
+                    style={{
+                      backgroundColor: "rgba(16, 185, 129, 0.2)",
+                      color: "#6ee7b7",
+                      border: "1px solid rgba(16, 185, 129, 0.4)",
+                      fontSize: "0.72rem",
+                      fontWeight: 800,
+                      padding: "2px 8px",
+                      borderRadius: "999px",
+                    }}
+                  >
+                    -{current.discountRate}% OFF
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Ações: Selo Oficial e Botão Compre Agora */}
+          {/* Card de Segurança e Botão de Ação */}
           <div className="shopee-hero-actions">
-            <div className="shopee-hero-verified">
-              <ShieldCheck size={16} color="#4ade80" />
-              <span>LOJA OFICIAL VERIFICADA</span>
+            <div className="shopee-hero-trust-card">
+              <div className="shopee-hero-verified">
+                <ShieldCheck size={15} color="#34d399" />
+                <span>Loja Oficial Verificada</span>
+              </div>
+              <div className="shopee-hero-subtrust">
+                <Lock size={12} color="#94a3b8" />
+                <span>Compra 100% protegida na plataforma</span>
+              </div>
             </div>
 
             <a
@@ -100,73 +163,31 @@ export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProp
               rel="noopener noreferrer"
               className="shopee-hero-btn"
             >
-              <span>Compre agora</span>
-              <span>▶</span>
+              <span>Ver Oferta Segura</span>
+              <ArrowRight size={16} />
             </a>
           </div>
         </div>
 
-        {/* Botão Slide Anterior (Desktop) */}
-        <button
-          onClick={prevSlide}
-          style={{
-            position: "absolute",
-            left: "8px",
-            top: "50%",
-            transform: "translateY(-50%)",
-            zIndex: 10,
-            width: "32px",
-            height: "32px",
-            borderRadius: "50%",
-            backgroundColor: "rgba(0,0,0,0.35)",
-            border: "1px solid rgba(255,255,255,0.3)",
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            transition: "background-color 0.2s",
-          }}
-          title="Anterior"
-        >
+        {/* Botão Slide Anterior */}
+        <button onClick={prevSlide} className="shopee-hero-nav shopee-hero-nav-left" title="Anterior" aria-label="Oferta anterior">
           <ChevronLeft size={18} />
         </button>
 
-        {/* Botão Próximo Slide (Desktop) */}
-        <button
-          onClick={nextSlide}
-          style={{
-            position: "absolute",
-            right: "8px",
-            top: "50%",
-            transform: "translateY(-50%)",
-            zIndex: 10,
-            width: "32px",
-            height: "32px",
-            borderRadius: "50%",
-            backgroundColor: "rgba(0,0,0,0.35)",
-            border: "1px solid rgba(255,255,255,0.3)",
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            transition: "background-color 0.2s",
-          }}
-          title="Próximo"
-        >
+        {/* Botão Próximo Slide */}
+        <button onClick={nextSlide} className="shopee-hero-nav shopee-hero-nav-right" title="Próximo" aria-label="Próxima oferta">
           <ChevronRight size={18} />
         </button>
 
-        {/* Pontinhos de Paginação do Carrossel */}
+        {/* Paginação */}
         <div
           style={{
             position: "absolute",
-            bottom: "10px",
+            bottom: "12px",
             left: "50%",
             transform: "translateX(-50%)",
             display: "flex",
-            gap: "8px",
+            gap: "6px",
             zIndex: 3,
           }}
         >
@@ -175,16 +196,17 @@ export function ShopeeHeroBanner({ topProductsByCategory }: ShopeeHeroBannerProp
               key={idx}
               onClick={() => setCurrentIndex(idx)}
               style={{
-                width: currentIndex === idx ? "26px" : "8px",
-                height: "8px",
-                borderRadius: "4px",
-                backgroundColor: currentIndex === idx ? "#ffeb3b" : "rgba(255,255,255,0.45)",
+                width: currentIndex === idx ? "24px" : "7px",
+                height: "7px",
+                borderRadius: "999px",
+                backgroundColor: currentIndex === idx ? "#34d399" : "rgba(255,255,255,0.28)",
                 border: "none",
                 cursor: "pointer",
                 padding: 0,
                 transition: "all 0.25s ease",
               }}
               title={`Ir para categoria ${topProductsByCategory[idx].categoryName}`}
+              aria-label={`Slide ${idx + 1}`}
             />
           ))}
         </div>
