@@ -4,13 +4,16 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowUpDown,
   Clock,
   Flame,
   Lock,
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
+  X,
   Zap,
 } from "lucide-react";
 import PriceCompare from "./PriceCompare";
@@ -27,9 +30,20 @@ interface FlashDealsLandingProps {
 
 const SORT_OPTIONS: Array<{ value: FlashDealsSort; label: string }> = [
   { value: "popular", label: "Destaques" },
-  { value: "discount", label: "Maior Desconto" },
   { value: "price_asc", label: "Menor Preço" },
+  { value: "price_desc", label: "Maior Preço" },
+  { value: "discount", label: "Maior Desconto" },
   { value: "sales", label: "Mais Vendidos" },
+];
+
+type PricePreset = "all" | "under25" | "under50" | "under100" | "over100";
+
+const PRICE_PRESETS: Array<{ value: PricePreset; label: string; min?: number; max?: number }> = [
+  { value: "all", label: "Todos os preços" },
+  { value: "under25", label: "Até R$ 25", max: 25 },
+  { value: "under50", label: "Até R$ 50", max: 50 },
+  { value: "under100", label: "Até R$ 100", max: 100 },
+  { value: "over100", label: "Acima de R$ 100", min: 100 },
 ];
 
 function formatCompactSales(sales: number): string {
@@ -44,6 +58,8 @@ function sortClientItems(items: LiveFlashDealItem[], sort: FlashDealsSort): Live
       return copy.sort((a, b) => (b.discountRate ?? 0) - (a.discountRate ?? 0) || b.sales - a.sales);
     case "price_asc":
       return copy.sort((a, b) => a.price - b.price || (b.discountRate ?? 0) - (a.discountRate ?? 0));
+    case "price_desc":
+      return copy.sort((a, b) => b.price - a.price || (b.discountRate ?? 0) - (a.discountRate ?? 0));
     case "sales":
       return copy.sort((a, b) => b.sales - a.sales || (b.discountRate ?? 0) - (a.discountRate ?? 0));
     case "popular":
@@ -75,6 +91,11 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
   const [data, setData] = useState<LiveFlashDealsPayload>(initialData);
   const [activeCategoryId, setActiveCategoryId] = useState<number>(initialData.activeCategoryId || 0);
   const [sort, setSort] = useState<FlashDealsSort>("popular");
+  const [pricePreset, setPricePreset] = useState<PricePreset>("all");
+  const [minPriceInput, setMinPriceInput] = useState("");
+  const [maxPriceInput, setMaxPriceInput] = useState("");
+  const [minDiscount, setMinDiscount] = useState<number>(0);
+  const [officialOnly, setOfficialOnly] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -143,13 +164,48 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
     }
   };
 
+  const hasOfficialItems = useMemo(() => data.items.some((i) => i.isOfficial), [data.items]);
+
+  const hasActiveFilters = Boolean(
+    filterText.trim() ||
+      pricePreset !== "all" ||
+      minPriceInput.trim() ||
+      maxPriceInput.trim() ||
+      minDiscount > 0 ||
+      officialOnly
+  );
+
+  const resetAllFilters = () => {
+    setFilterText("");
+    setPricePreset("all");
+    setMinPriceInput("");
+    setMaxPriceInput("");
+    setMinDiscount(0);
+    setOfficialOnly(false);
+  };
+
+  const applyPricePreset = (preset: PricePreset) => {
+    setPricePreset(preset);
+    const found = PRICE_PRESETS.find((p) => p.value === preset);
+    setMinPriceInput(found?.min !== undefined ? String(found.min) : "");
+    setMaxPriceInput(found?.max !== undefined ? String(found.max) : "");
+  };
+
   const visibleItems = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const filtered = q
-      ? data.items.filter((item) => item.name.toLowerCase().includes(q))
-      : data.items;
+    const minVal = minPriceInput.trim() !== "" ? Number(minPriceInput.replace(",", ".")) : null;
+    const maxVal = maxPriceInput.trim() !== "" ? Number(maxPriceInput.replace(",", ".")) : null;
+
+    const filtered = data.items.filter((item) => {
+      if (q && !item.name.toLowerCase().includes(q)) return false;
+      if (minVal !== null && Number.isFinite(minVal) && item.price < minVal) return false;
+      if (maxVal !== null && Number.isFinite(maxVal) && item.price > maxVal) return false;
+      if (minDiscount > 0 && (item.discountRate ?? 0) < minDiscount) return false;
+      if (officialOnly && !item.isOfficial) return false;
+      return true;
+    });
     return sortClientItems(filtered, sort);
-  }, [data.items, filterText, sort]);
+  }, [data.items, filterText, minPriceInput, maxPriceInput, minDiscount, officialOnly, sort]);
 
   const sourceBadgeLabel =
     data.source === "shopee_flash_live"
@@ -429,32 +485,48 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
 
         {/* Vitrine Principal */}
         <div className="vitrine-wrapper">
-          {/* Barra de Ordenação e Filtro Rápido */}
-          <div className="product-filter-bar">
-            <div className="product-filter-pills">
-              {SORT_OPTIONS.map((opt) => {
-                const active = sort === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setSort(opt.value)}
-                    style={{
-                      padding: "7px 14px",
-                      borderRadius: "999px",
-                      border: active ? "1px solid #0f172a" : "1px solid #e2e8f0",
-                      backgroundColor: active ? "#0f172a" : "#f8fafc",
-                      color: active ? "#ffffff" : "#334155",
-                      fontSize: "0.8rem",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+          {/* Barra de Ordenação e Busca Rápida */}
+          <div className="product-filter-bar" style={{ marginBottom: "0.9rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  fontSize: "0.76rem",
+                  fontWeight: 800,
+                  color: "#475569",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.04em",
+                }}
+              >
+                <ArrowUpDown size={13} color="#ff5a1f" /> Ordenar:
+              </span>
+              <div className="product-filter-pills" style={{ paddingBottom: 0 }}>
+                {SORT_OPTIONS.map((opt) => {
+                  const active = sort === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setSort(opt.value)}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: "999px",
+                        border: active ? "1px solid #0f172a" : "1px solid #e2e8f0",
+                        backgroundColor: active ? "#0f172a" : "#f8fafc",
+                        color: active ? "#ffffff" : "#334155",
+                        fontSize: "0.8rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -475,7 +547,7 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
                   type="text"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="Filtrar nestas ofertas..."
+                  placeholder="Filtrar por nome..."
                   style={{
                     border: "none",
                     outline: "none",
@@ -500,6 +572,186 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
               >
                 {visibleItems.length} {visibleItems.length === 1 ? "oferta" : "ofertas"}
               </span>
+            </div>
+          </div>
+
+          {/* Barra de Filtros de Preço, Desconto e Loja Oficial */}
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+              padding: "0.75rem 0.9rem",
+              marginBottom: "1.25rem",
+              borderRadius: "14px",
+              backgroundColor: "#f8fafc",
+              border: "1px solid rgba(15, 23, 42, 0.06)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "0.74rem",
+                  fontWeight: 800,
+                  color: "#475569",
+                  marginRight: "2px",
+                }}
+              >
+                <SlidersHorizontal size={13} color="#ff5a1f" /> Preço:
+              </span>
+              {PRICE_PRESETS.map((preset) => {
+                const active = pricePreset === preset.value;
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => applyPricePreset(preset.value)}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: "999px",
+                      border: active ? "1px solid #ff5a1f" : "1px solid #e2e8f0",
+                      backgroundColor: active ? "#fff1ec" : "#ffffff",
+                      color: active ? "#ee4d2d" : "#334155",
+                      fontSize: "0.76rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+
+              {/* Faixa manual Mín / Máx */}
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", marginLeft: "4px" }}>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={minPriceInput}
+                  onChange={(e) => {
+                    setPricePreset("all");
+                    setMinPriceInput(e.target.value);
+                  }}
+                  placeholder="Mín R$"
+                  aria-label="Preço mínimo"
+                  style={{
+                    width: "78px",
+                    padding: "5px 8px",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#ffffff",
+                    fontSize: "0.76rem",
+                    fontWeight: 700,
+                    color: "#0f172a",
+                  }}
+                />
+                <span style={{ color: "#94a3b8", fontSize: "0.75rem", fontWeight: 700 }}>–</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={maxPriceInput}
+                  onChange={(e) => {
+                    setPricePreset("all");
+                    setMaxPriceInput(e.target.value);
+                  }}
+                  placeholder="Máx R$"
+                  aria-label="Preço máximo"
+                  style={{
+                    width: "78px",
+                    padding: "5px 8px",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#ffffff",
+                    fontSize: "0.76rem",
+                    fontWeight: 700,
+                    color: "#0f172a",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              {[
+                { val: 0, label: "Qualquer OFF" },
+                { val: 30, label: "30%+ OFF" },
+                { val: 50, label: "50%+ OFF" },
+              ].map((d) => {
+                const active = minDiscount === d.val;
+                return (
+                  <button
+                    key={d.val}
+                    type="button"
+                    onClick={() => setMinDiscount(d.val)}
+                    style={{
+                      padding: "5px 10px",
+                      borderRadius: "999px",
+                      border: active ? "1px solid #059669" : "1px solid #e2e8f0",
+                      backgroundColor: active ? "#ecfdf5" : "#ffffff",
+                      color: active ? "#047857" : "#475569",
+                      fontSize: "0.74rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+
+              {hasOfficialItems && (
+                <button
+                  type="button"
+                  onClick={() => setOfficialOnly((prev) => !prev)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    padding: "5px 10px",
+                    borderRadius: "999px",
+                    border: officialOnly ? "1px solid #0f172a" : "1px solid #e2e8f0",
+                    backgroundColor: officialOnly ? "#0f172a" : "#ffffff",
+                    color: officialOnly ? "#6ee7b7" : "#334155",
+                    fontSize: "0.74rem",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  <ShieldCheck size={12} /> Só Loja Oficial
+                </button>
+              )}
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "3px",
+                    padding: "5px 10px",
+                    borderRadius: "999px",
+                    border: "1px solid #fecaca",
+                    backgroundColor: "#fef2f2",
+                    color: "#b91c1c",
+                    fontSize: "0.74rem",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  <X size={12} /> Limpar
+                </button>
+              )}
             </div>
           </div>
 
@@ -535,7 +787,7 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
               <button
                 type="button"
                 onClick={() => {
-                  setFilterText("");
+                  resetAllFilters();
                   if (activeCategoryId !== 0) fetchDeals(0, false);
                 }}
                 className="btn btn-primary"

@@ -158,7 +158,7 @@ export default async function Home() {
   );
 
   const flashDealsProducts: FlashDealProduct[] = shuffleArray(flashDealsRaw)
-    .slice(0, 24)
+    .slice(0, 36)
     .map((p) => ({
       id: p.id,
       name: p.name,

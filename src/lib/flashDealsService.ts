@@ -10,7 +10,7 @@ import {
 import { isAllowedAffiliateUrl, resolveProductAffiliateUrl } from "@/lib/affiliateUrl";
 
 export type FlashDealsSource = "shopee_flash_live" | "shopee_affiliate_api" | "catalog_fallback";
-export type FlashDealsSort = "popular" | "discount" | "price_asc" | "sales";
+export type FlashDealsSort = "popular" | "discount" | "price_asc" | "price_desc" | "sales";
 
 export interface LiveFlashDealItem {
   id: string;
@@ -65,6 +65,8 @@ export function sortFlashDealItems(
       );
     case "price_asc":
       return copy.sort((a, b) => a.price - b.price || (b.discountRate ?? 0) - (a.discountRate ?? 0));
+    case "price_desc":
+      return copy.sort((a, b) => b.price - a.price || (b.discountRate ?? 0) - (a.discountRate ?? 0));
     case "sales":
       return copy.sort((a, b) => b.sales - a.sales || (b.discountRate ?? 0) - (a.discountRate ?? 0));
     case "popular":
