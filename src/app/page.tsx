@@ -17,11 +17,17 @@ function shuffleArray<T>(items: readonly T[]): T[] {
 }
 
 export default async function Home() {
-  // 1. Buscar categorias com contagem de produtos
+  // 1. Buscar categorias com contagem e foto de referência do item mais vendido
   const categories = await prisma.category.findMany({
     orderBy: { products: { _count: "desc" } },
     include: {
       _count: { select: { products: true } },
+      products: {
+        where: { imageUrl: { not: "" } },
+        orderBy: [{ sales: "desc" }, { ratingStar: "desc" }, { createdAt: "desc" }],
+        take: 1,
+        select: { imageUrl: true },
+      },
     },
   });
 
@@ -211,14 +217,20 @@ export default async function Home() {
               scrollbarWidth: "none",
             }}
           >
-            {categories.map((cat) => (
-              <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
-                <span>{cat.name}</span>
-                <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
-                  {cat._count.products}
-                </span>
-              </a>
-            ))}
+            {categories.map((cat) => {
+              const thumb = cat.products[0]?.imageUrl;
+              return (
+                <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
+                  {thumb ? (
+                    <img src={thumb} alt="" loading="lazy" className="cat-chip-thumb" />
+                  ) : null}
+                  <span>{cat.name}</span>
+                  <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
+                    {cat._count.products}
+                  </span>
+                </a>
+              );
+            })}
           </div>
         </div>
 

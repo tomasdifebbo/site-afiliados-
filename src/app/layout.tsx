@@ -112,16 +112,16 @@ export default function RootLayout({
             </a>
 
             <nav className="header-nav" style={{ display: "flex", gap: "0.4rem", flexShrink: 0, alignItems: "center" }}>
-              <a href="/" className="nav-pill">
+              <a href="/" className="nav-pill nav-pill-desktop-only">
                 Home
               </a>
-              <a href="/ofertas-relampago" className="nav-pill" style={{ color: "#ee4d2d" }}>
-                Relâmpago
+              <a href="/ofertas-relampago" className="nav-pill nav-pill-flash">
+                ⚡ Relâmpago
               </a>
-              <a href="/categorias" className="nav-pill">
+              <a href="/categorias" className="nav-pill nav-pill-desktop-only">
                 Categorias
               </a>
-              <a href="/blog" className="nav-pill">
+              <a href="/blog" className="nav-pill nav-pill-desktop-only">
                 Blog
               </a>
             </nav>
