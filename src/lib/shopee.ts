@@ -85,6 +85,8 @@ export interface SearchOffersParams {
   productCatId?: number;
   itemId?: string | number;
   shopId?: string | number;
+  /** 0 = all, 1 = highest commission, 2 = top performing / best deals */
+  listType?: number;
   /** 1 = relevance, 2 = item sold (desc), 3 = price desc, 4 = price asc, 5 = commission desc */
   sortType?: number;
   page?: number;
@@ -104,10 +106,14 @@ const OFFER_FIELDS = `
 const offerSearchCache = new Map<string, { result: SearchOffersResult; expiresAt: number }>();
 const OFFER_CACHE_TTL_MS = 3 * 60 * 1000;
 
+export function clearOfferSearchCache(): void {
+  offerSearchCache.clear();
+}
+
 export async function searchProductOffers(params: SearchOffersParams): Promise<SearchOffersResult> {
   const query = `
-    query ($keyword: String, $productCatId: Int, $itemId: Int64, $shopId: Int64, $sortType: Int, $page: Int, $limit: Int) {
-      productOfferV2(keyword: $keyword, productCatId: $productCatId, itemId: $itemId, shopId: $shopId, sortType: $sortType, page: $page, limit: $limit) {
+    query ($keyword: String, $productCatId: Int, $itemId: Int64, $shopId: Int64, $listType: Int, $sortType: Int, $page: Int, $limit: Int) {
+      productOfferV2(keyword: $keyword, productCatId: $productCatId, itemId: $itemId, shopId: $shopId, listType: $listType, sortType: $sortType, page: $page, limit: $limit) {
         nodes { ${OFFER_FIELDS} }
         pageInfo { page limit hasNextPage }
       }
@@ -122,6 +128,7 @@ export async function searchProductOffers(params: SearchOffersParams): Promise<S
     productCatId: params.productCatId,
     itemId: params.itemId,
     shopId: params.shopId,
+    listType: params.listType,
     sortType: params.sortType,
     page,
     limit,
@@ -140,6 +147,7 @@ export async function searchProductOffers(params: SearchOffersParams): Promise<S
     if (sortType !== undefined) variables.sortType = sortType;
     if (term) variables.keyword = term;
     if (params.productCatId) variables.productCatId = params.productCatId;
+    if (params.listType !== undefined) variables.listType = params.listType;
     if (params.itemId !== undefined && params.itemId !== null) variables.itemId = String(params.itemId);
     if (params.shopId !== undefined && params.shopId !== null) variables.shopId = String(params.shopId);
 
@@ -316,6 +324,19 @@ export function slugify(text: string, maxLen = 40): string {
 
 // ---------- Live Shopee Flash Sale Scraping ----------
 
+export interface FlashSaleCategory {
+  id: number;
+  name: string;
+}
+
+export interface FlashSaleSessionInfo {
+  promotionId: string;
+  startTime: number;
+  endTime: number;
+  isOngoing: boolean;
+  categories: FlashSaleCategory[];
+}
+
 export interface FlashSaleItemData {
   itemId: string;
   shopId: string;
@@ -327,6 +348,12 @@ export interface FlashSaleItemData {
   sales: number;
   productUrl: string;
   promotionId: string;
+  ratingStar?: number;
+  isOfficial?: boolean;
+  isPreferred?: boolean;
+  stock?: number;
+  flashSaleStock?: number;
+  categoryId?: number;
 }
 
 const SHOPEE_FLASH_HEADERS = {
@@ -339,46 +366,111 @@ const SHOPEE_FLASH_HEADERS = {
 /** Obtém as sessões ativas e do dia das Ofertas Relâmpago da Shopee */
 export async function fetchShopeeFlashSaleSessions() {
   const url = "https://shopee.com.br/api/v4/flash_sale/get_all_sessions";
-  const res = await fetch(url, { headers: SHOPEE_FLASH_HEADERS });
+  const res = await fetch(url, {
+    headers: SHOPEE_FLASH_HEADERS,
+    signal: AbortSignal.timeout(6000),
+    cache: "no-store",
+  });
   if (!res.ok) throw new Error(`Falha ao obter sessões de oferta relâmpago: HTTP ${res.status}`);
   const json = await res.json();
-  const sessions = json.data?.sessions || [];
-  const ongoing = sessions.find((s: any) => s.is_ongoing) || sessions[0] || null;
+  const sessions = Array.isArray(json?.data?.sessions) ? json.data.sessions : [];
+  const ongoing = sessions.find((s: { is_ongoing?: boolean }) => s.is_ongoing) || sessions[0] || null;
+
+  const ongoingMeta: FlashSaleSessionInfo | null = ongoing?.promotionid
+    ? {
+        promotionId: String(ongoing.promotionid),
+        startTime: Number(ongoing.start_time) || 0,
+        endTime: Number(ongoing.end_time) || 0,
+        isOngoing: Boolean(ongoing.is_ongoing),
+        categories: Array.isArray(ongoing.categories)
+          ? ongoing.categories
+              .filter(
+                (c: { catid?: number; catname?: string }) =>
+                  typeof c?.catid === "number" && Boolean(c?.catname)
+              )
+              .map((c: { catid: number; catname: string }) => ({
+                id: c.catid,
+                name: c.catname.trim(),
+              }))
+          : [],
+      }
+    : null;
+
   return {
     sessions,
     ongoingSession: ongoing,
+    ongoingMeta,
     currentPromotionId: ongoing?.promotionid ? String(ongoing.promotionid) : null,
   };
 }
 
 /** Puxa os produtos oficiais diretamente da página de Ofertas Relâmpago da Shopee */
-export async function fetchShopeeFlashSaleItems(promotionId: string, limit = 40): Promise<FlashSaleItemData[]> {
-  const url = `https://shopee.com.br/api/v4/flash_sale/flash_sale_get_items?promotionid=${promotionId}&categoryid=0&limit=${limit}&sort_soldout=true`;
-  const res = await fetch(url, { headers: SHOPEE_FLASH_HEADERS });
+export async function fetchShopeeFlashSaleItems(
+  promotionId: string,
+  limit = 40,
+  categoryId = 0
+): Promise<FlashSaleItemData[]> {
+  const safeLimit = Math.min(60, Math.max(1, limit));
+  const safeCategoryId = Number.isFinite(categoryId) && categoryId >= 0 ? Math.floor(categoryId) : 0;
+  const url = `https://shopee.com.br/api/v4/flash_sale/flash_sale_get_items?promotionid=${encodeURIComponent(promotionId)}&categoryid=${safeCategoryId}&limit=${safeLimit}&sort_soldout=true`;
+  const res = await fetch(url, {
+    headers: SHOPEE_FLASH_HEADERS,
+    signal: AbortSignal.timeout(8000),
+    cache: "no-store",
+  });
   if (!res.ok) throw new Error(`Falha ao buscar itens da oferta relâmpago: HTTP ${res.status}`);
   const json = await res.json();
-  const rawItems = json.data?.items || [];
+  const rawItems = Array.isArray(json?.data?.items) ? json.data.items : [];
 
-  return rawItems.map((item: any) => {
-    const rawPrice = item.price ? Number(item.price) / 100000 : 0;
-    const rawBefore = item.price_before_discount ? Number(item.price_before_discount) / 100000 : rawPrice;
-    const discount = item.raw_discount || (rawBefore > rawPrice ? Math.round(((rawBefore - rawPrice) / rawBefore) * 100) : 0);
-    const imgName = item.image || item.images?.[0] || "";
-    const imageUrl = imgName.startsWith("http") ? imgName : `https://down-br.img.susercontent.com/file/${imgName}`;
+  return rawItems
+    .filter((item: { itemid?: number | string; shopid?: number | string; name?: string }) => item?.itemid && item?.shopid && item?.name)
+    .map((item: {
+      itemid: number | string;
+      shopid: number | string;
+      name?: string;
+      price?: number;
+      price_before_discount?: number;
+      raw_discount?: number;
+      image?: string;
+      images?: string[];
+      historical_sold?: number;
+      flash_sale_stock?: number;
+      stock?: number;
+      is_shop_official?: boolean;
+      is_shop_preferred?: boolean;
+      is_shop_preferred_plus?: boolean;
+      item_rating?: { rating_star?: number };
+    }) => {
+      const rawPrice = item.price ? Number(item.price) / 100000 : 0;
+      const rawBefore = item.price_before_discount ? Number(item.price_before_discount) / 100000 : rawPrice;
+      const discount =
+        item.raw_discount ||
+        (rawBefore > rawPrice ? Math.round(((rawBefore - rawPrice) / rawBefore) * 100) : 0);
+      const imgName = item.image || item.images?.[0] || "";
+      const imageUrl = imgName.startsWith("http")
+        ? imgName
+        : `https://down-br.img.susercontent.com/file/${imgName}`;
+      const ratingRaw = Number(item.item_rating?.rating_star || 0);
 
-    return {
-      itemId: String(item.itemid),
-      shopId: String(item.shopid),
-      name: (item.name || "").trim(),
-      price: Math.round(rawPrice * 100) / 100,
-      originalPrice: Math.round(rawBefore * 100) / 100,
-      discountRate: discount,
-      imageUrl,
-      sales: item.historical_sold || item.flash_sale_stock || 100,
-      productUrl: `https://shopee.com.br/product/${item.shopid}/${item.itemid}`,
-      promotionId,
-    };
-  });
+      return {
+        itemId: String(item.itemid),
+        shopId: String(item.shopid),
+        name: (item.name || "").trim(),
+        price: Math.round(rawPrice * 100) / 100,
+        originalPrice: Math.round(rawBefore * 100) / 100,
+        discountRate: discount,
+        imageUrl,
+        sales: Number(item.historical_sold) || Number(item.flash_sale_stock) || 0,
+        productUrl: `https://shopee.com.br/product/${item.shopid}/${item.itemid}`,
+        promotionId,
+        ratingStar: ratingRaw > 0 ? Math.round(ratingRaw * 10) / 10 : undefined,
+        isOfficial: Boolean(item.is_shop_official),
+        isPreferred: Boolean(item.is_shop_preferred || item.is_shop_preferred_plus),
+        stock: typeof item.stock === "number" ? item.stock : undefined,
+        flashSaleStock: typeof item.flash_sale_stock === "number" ? item.flash_sale_stock : undefined,
+        categoryId: safeCategoryId,
+      };
+    });
 }
 
 /** Converts an API offer into the shape stored in prisma.product (without categoryId). */

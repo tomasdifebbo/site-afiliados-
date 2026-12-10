@@ -167,7 +167,7 @@ export function ShopeeFlashDeals({ products }: ShopeeFlashDealsProps) {
         </div>
 
         <a
-          href="/categorias"
+          href="/ofertas-relampago"
           style={{
             display: "inline-flex",
             alignItems: "center",

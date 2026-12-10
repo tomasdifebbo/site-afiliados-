@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
+import PwaInstallPrompt, { InstallShortcutButton } from "@/components/PwaInstallPrompt";
+import MobileBottomNav from "@/components/MobileBottomNav";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
@@ -12,9 +14,17 @@ export const metadata: Metadata = {
     "Curadoria diária dos produtos mais úteis, baratos e virais da internet. Compare preços entre Shopee e Mercado Livre e economize.",
   keywords: ["ofertas", "achadinhos", "shopee", "mercado livre", "promoção", "descontos", "produtos baratos"],
   icons: {
-    icon: "/logo.png",
-    shortcut: "/logo.png",
-    apple: "/logo.png",
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    shortcut: "/icons/icon-192.png",
+    apple: "/icons/apple-touch-icon.png",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Achadinhos",
   },
   openGraph: {
     title: "Achadinhos do Dia | Melhores Ofertas Shopee e Mercado Livre",
@@ -23,9 +33,11 @@ export const metadata: Metadata = {
   },
 };
 
-export const viewport = {
+export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#ff5a1f",
 };
 
 export default function RootLayout({
@@ -85,6 +97,7 @@ export default function RootLayout({
                   Achadinhos <span style={{ color: "#ff5a1f" }}>do Dia</span>
                 </span>
                 <span
+                  className="header-subtitle"
                   style={{
                     fontSize: "0.64rem",
                     fontWeight: 800,
@@ -101,6 +114,9 @@ export default function RootLayout({
             <nav className="header-nav" style={{ display: "flex", gap: "0.4rem", flexShrink: 0, alignItems: "center" }}>
               <a href="/" className="nav-pill">
                 Home
+              </a>
+              <a href="/ofertas-relampago" className="nav-pill" style={{ color: "#ee4d2d" }}>
+                Relâmpago
               </a>
               <a href="/categorias" className="nav-pill">
                 Categorias
@@ -160,6 +176,7 @@ export default function RootLayout({
                 <p style={{ color: "#94a3b8", fontSize: "0.9rem", lineHeight: 1.6 }}>
                   Sua curadoria diária de produtos úteis e virais com comparação entre Shopee e Mercado Livre.
                 </p>
+                <InstallShortcutButton />
               </div>
               <div>
                 <h4 style={{ marginBottom: "1rem", color: "#ffffff", fontSize: "0.95rem", fontWeight: 800 }}>
@@ -227,6 +244,8 @@ export default function RootLayout({
             </div>
           </div>
         </footer>
+        <MobileBottomNav />
+        <PwaInstallPrompt />
       </body>
     </html>
   );
