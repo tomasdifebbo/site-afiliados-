@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/prisma";
-import { Flame, ShieldCheck, ArrowLeftRight } from "lucide-react";
+import { Flame, ShieldCheck, ArrowLeftRight, TrendingUp } from "lucide-react";
 import InfiniteProductGrid from "@/components/InfiniteProductGrid";
 import { ShopeeHeroBanner, CategoryTopProduct } from "@/components/ShopeeHeroBanner";
 import { ShopeeFlashDeals, FlashDealProduct } from "@/components/ShopeeFlashDeals";
 import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
+import { getWeeklyTrendingShopeeCategories } from "@/lib/trendingCategories";
 
 export const dynamic = "force-dynamic";
 
@@ -17,19 +18,48 @@ function shuffleArray<T>(items: readonly T[]): T[] {
 }
 
 export default async function Home() {
-  // 1. Buscar categorias com contagem e foto de referência do item mais vendido
-  const categories = await prisma.category.findMany({
-    orderBy: { products: { _count: "desc" } },
-    include: {
-      _count: { select: { products: true } },
-      products: {
-        where: { imageUrl: { not: "" } },
-        orderBy: [{ sales: "desc" }, { ratingStar: "desc" }, { createdAt: "desc" }],
-        take: 1,
-        select: { imageUrl: true },
+  // 1. Buscar categorias com contagem, foto de referência e vendas dos itens de topo
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const [categories, weeklyClicksRaw] = await Promise.all([
+    prisma.category.findMany({
+      orderBy: { products: { _count: "desc" } },
+      include: {
+        _count: { select: { products: true } },
+        products: {
+          where: { imageUrl: { not: "" } },
+          orderBy: [{ sales: "desc" }, { ratingStar: "desc" }, { createdAt: "desc" }],
+          take: 3,
+          select: { imageUrl: true, sales: true },
+        },
       },
-    },
-  });
+    }),
+    prisma.click
+      .findMany({
+        where: { timestamp: { gte: sevenDaysAgo } },
+        select: { product: { select: { categoryId: true } } },
+        take: 2000,
+      })
+      .catch(() => [] as Array<{ product: { categoryId: string } }>),
+  ]);
+
+  const weeklyClicksByCat = new Map<string, number>();
+  for (const row of weeklyClicksRaw) {
+    const cid = row.product?.categoryId;
+    if (cid) weeklyClicksByCat.set(cid, (weeklyClicksByCat.get(cid) || 0) + 1);
+  }
+
+  const trendingCategoriesPromise = getWeeklyTrendingShopeeCategories(
+    categories.map((cat) => ({
+      id: cat.id,
+      name: cat.name,
+      slug: cat.slug,
+      productCount: cat._count.products,
+      thumbUrl: cat.products[0]?.imageUrl || null,
+      topSalesSum: cat.products.reduce((sum, p) => sum + (p.sales ?? 0), 0),
+      weeklyClicks: weeklyClicksByCat.get(cat.id) || 0,
+    })),
+    10
+  );
 
   // 2. Buscar o produto mais procurado/vendido de cada categoria principal para o Hero Banner
   const mainCategories = categories.filter((c) => c._count.products > 0).slice(0, 8);
@@ -114,12 +144,14 @@ export default async function Home() {
     },
   });
 
-  const [bannerProductsRaw, flashDealsRaw, totalProducts, initialProducts] = await Promise.all([
-    Promise.all(bannerProductsPromises),
-    flashDealsPromise,
-    totalProductsPromise,
-    initialProductsPromise,
-  ]);
+  const [bannerProductsRaw, flashDealsRaw, totalProducts, initialProducts, trendingCatsResult] =
+    await Promise.all([
+      Promise.all(bannerProductsPromises),
+      flashDealsPromise,
+      totalProductsPromise,
+      initialProductsPromise,
+      trendingCategoriesPromise,
+    ]);
 
   const topProductsByCategory: CategoryTopProduct[] = bannerProductsRaw.filter(
     (p): p is CategoryTopProduct => p !== null
@@ -170,7 +202,7 @@ export default async function Home() {
         {/* Seção Ofertas Relâmpago com Timer Regressivo */}
         <ShopeeFlashDeals products={flashDealsProducts} />
 
-        {/* Barra de Categorias Rápidas */}
+        {/* Barra de Categorias Mais Buscadas na Shopee da Semana */}
         <div
           style={{
             backgroundColor: "#fff",
@@ -186,23 +218,57 @@ export default async function Home() {
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
               marginBottom: "0.85rem",
             }}
           >
-            <span
-              style={{
-                fontFamily: "var(--font-outfit)",
-                fontSize: "1rem",
-                fontWeight: 800,
-                color: "#0f172a",
-                letterSpacing: "-0.01em",
-              }}
-            >
-              Navegar por Categorias
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span
+                style={{
+                  width: "26px",
+                  height: "26px",
+                  borderRadius: "8px",
+                  background: "linear-gradient(135deg, #ff5a1f 0%, #f59e0b 100%)",
+                  color: "#fff",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <TrendingUp size={14} />
+              </span>
+              <span
+                style={{
+                  fontFamily: "var(--font-outfit)",
+                  fontSize: "1rem",
+                  fontWeight: 800,
+                  color: "#0f172a",
+                  letterSpacing: "-0.01em",
+                }}
+              >
+                Mais buscadas na Shopee na semana
+              </span>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "2px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: "#fff1ec",
+                  border: "1px solid rgba(255, 90, 31, 0.22)",
+                  color: "#ee4d2d",
+                  fontSize: "0.68rem",
+                  fontWeight: 800,
+                }}
+              >
+                <Flame size={11} /> Em alta
+              </span>
+            </div>
             <a
               href="/categorias"
-              style={{ fontSize: "0.82rem", color: "#ff5a1f", fontWeight: 700, textDecoration: "none" }}
+              style={{ fontSize: "0.82rem", color: "#ff5a1f", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}
             >
               Ver todas ({categories.length}) →
             </a>
@@ -217,20 +283,31 @@ export default async function Home() {
               scrollbarWidth: "none",
             }}
           >
-            {categories.map((cat) => {
-              const thumb = cat.products[0]?.imageUrl;
-              return (
-                <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
-                  {thumb ? (
-                    <img src={thumb} alt="" loading="lazy" className="cat-chip-thumb" />
-                  ) : null}
-                  <span>{cat.name}</span>
-                  <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
-                    {cat._count.products}
+            {trendingCatsResult.items.map((cat) => (
+              <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
+                {cat.thumbUrl ? (
+                  <img src={cat.thumbUrl} alt="" loading="lazy" className="cat-chip-thumb" />
+                ) : null}
+                {cat.rank <= 3 && (
+                  <span
+                    style={{
+                      fontSize: "0.66rem",
+                      fontWeight: 900,
+                      color: "#ee4d2d",
+                      backgroundColor: "#fff1ec",
+                      padding: "1px 5px",
+                      borderRadius: "999px",
+                    }}
+                  >
+                    #{cat.rank}
                   </span>
-                </a>
-              );
-            })}
+                )}
+                <span>{cat.name}</span>
+                <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
+                  {cat.productCount.toLocaleString("pt-BR")}
+                </span>
+              </a>
+            ))}
           </div>
         </div>
 
