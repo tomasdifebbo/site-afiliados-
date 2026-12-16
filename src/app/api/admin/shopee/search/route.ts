@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { searchProductOffers, ShopeeApiError, type ShopeeProductOffer } from "@/lib/shopee";
 import { prisma } from "@/lib/prisma";
+import { deduplicateProductsByTitle, filterProductsForCategory } from "@/lib/categoryRelevance";
 
 interface CategoryConfig {
   keywords: string[];
@@ -9,6 +10,10 @@ interface CategoryConfig {
 
 const CATEGORY_SEARCH_CONFIG: Record<string, CategoryConfig> = {
   top_geral: { keywords: [""], dbSlugs: [] },
+  natal: {
+    keywords: ["pisca pisca natal", "arvore de natal", "decoracao natal"],
+    dbSlugs: ["casa---eletro"],
+  },
   tecnologia: {
     keywords: ["celular", "caixa de som", "carregador"],
     dbSlugs: ["celulares---gadgets", "games---consoles"],
@@ -22,7 +27,7 @@ const CATEGORY_SEARCH_CONFIG: Record<string, CategoryConfig> = {
     dbSlugs: ["casa---eletro", "eletrodomesticos"],
   },
   cozinha: {
-    keywords: ["cozinha", "panela", "air fryer"],
+    keywords: ["utensilios cozinha", "panela", "air fryer", "cozinha"],
     dbSlugs: ["eletrodomesticos", "casa---eletro"],
   },
   beleza: {
@@ -41,8 +46,8 @@ const CATEGORY_SEARCH_CONFIG: Record<string, CategoryConfig> = {
     ],
   },
   infantil: {
-    keywords: ["brinquedo infantil", "bebe", "mochila escolar"],
-    dbSlugs: ["mamae---bebe", "moda-infantil"],
+    keywords: ["brinquedo", "brinquedo educativo", "boneca carrinho brinquedo", "jogo infantil"],
+    dbSlugs: ["brinquedos", "mamae---bebe", "moda-infantil"],
   },
   ferramentas: {
     keywords: ["furadeira", "parafusadeira", "ferramentas"],
@@ -75,7 +80,14 @@ export async function GET(request: NextRequest) {
       candidateKeywords = [keyword || ""];
     }
 
-    let apiResult: { nodes: ShopeeProductOffer[]; pageInfo: { page: number; limit: number; hasNextPage: boolean } } | null = null;
+    const activeCategoryForFilter = isCustomSearch ? undefined : category;
+    const minTargetNodes = Math.min(limit, 12);
+    let collectedNodes: ShopeeProductOffer[] = [];
+    let lastPageInfo: { page: number; limit: number; hasNextPage: boolean } = {
+      page,
+      limit,
+      hasNextPage: false,
+    };
     let lastError: any = null;
 
     for (const kw of candidateKeywords) {
@@ -87,8 +99,16 @@ export async function GET(request: NextRequest) {
           limit,
         });
         if (res.nodes && res.nodes.length > 0) {
-          apiResult = res;
-          break;
+          const filtered = filterProductsForCategory(activeCategoryForFilter, res.nodes);
+          collectedNodes = deduplicateProductsByTitle([...collectedNodes, ...filtered]);
+          lastPageInfo = {
+            page: res.pageInfo?.page ?? page,
+            limit: res.pageInfo?.limit ?? limit,
+            hasNextPage: Boolean(res.pageInfo?.hasNextPage),
+          };
+          if (collectedNodes.length >= minTargetNodes) {
+            break;
+          }
         }
       } catch (err) {
         lastError = err;
@@ -96,9 +116,11 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    if (apiResult && apiResult.nodes.length > 0) {
-      const itemIds = apiResult.nodes.map((n) => String(n.itemId));
-      const names = apiResult.nodes.map((n) => n.productName.trim().toLowerCase());
+    const finalApiNodes = collectedNodes.slice(0, limit);
+
+    if (finalApiNodes.length > 0) {
+      const itemIds = finalApiNodes.map((n) => String(n.itemId));
+      const names = finalApiNodes.map((n) => n.productName.trim().toLowerCase());
 
       const existing = await prisma.product.findMany({
         where: {
@@ -118,7 +140,7 @@ export async function GET(request: NextRequest) {
       const existingItemIds = new Set(existing.map((e) => e.itemId).filter(Boolean));
       const existingNames = new Set(existing.map((e) => e.name.trim().toLowerCase()));
 
-      const enrichedNodes = apiResult.nodes.map((node) => ({
+      const enrichedNodes = finalApiNodes.map((node) => ({
         ...node,
         alreadyImported:
           existingItemIds.has(String(node.itemId)) ||
@@ -128,7 +150,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         success: true,
         nodes: enrichedNodes,
-        pageInfo: apiResult.pageInfo,
+        pageInfo: lastPageInfo,
         source: "shopee_api",
       });
     }
@@ -157,34 +179,36 @@ export async function GET(request: NextRequest) {
       where: dbWhere,
       orderBy: [{ sales: "desc" }, { ratingStar: "desc" }, { createdAt: "desc" }],
       skip: (page - 1) * limit,
-      take: limit,
+      take: limit * 2,
     });
 
-    if (dbProducts.length > 0) {
-      const nodes = dbProducts.map((p) => ({
-        itemId: p.itemId || p.id,
-        shopId: p.shopId || "shopee",
-        productName: p.name,
-        price: String(p.price || 0),
-        priceMin: String(p.price || 0),
-        priceMax: String(p.price || 0),
-        imageUrl: p.imageUrl,
-        productLink: p.affiliateLink,
-        offerLink: p.affiliateLink,
-        commissionRate: String(p.commissionRate || 0.1),
-        commission: "0",
-        sales: p.sales || 100,
-        ratingStar: String(p.ratingStar || 4.8),
-        priceDiscountRate: p.discountRate || 0,
-        shopName: "Shopee Oficial",
-        alreadyImported: true,
-        slug: p.slug,
-      }));
+    const mappedDbNodes = dbProducts.map((p) => ({
+      itemId: p.itemId || p.id,
+      shopId: p.shopId || "shopee",
+      productName: p.name,
+      price: String(p.price || 0),
+      priceMin: String(p.price || 0),
+      priceMax: String(p.price || 0),
+      imageUrl: p.imageUrl,
+      productLink: p.affiliateLink,
+      offerLink: p.affiliateLink,
+      commissionRate: String(p.commissionRate || 0.1),
+      commission: "0",
+      sales: p.sales || 100,
+      ratingStar: String(p.ratingStar || 4.8),
+      priceDiscountRate: p.discountRate || 0,
+      shopName: "Shopee Oficial",
+      alreadyImported: true,
+      slug: p.slug,
+    }));
 
+    const filteredDbNodes = filterProductsForCategory(activeCategoryForFilter, mappedDbNodes).slice(0, limit);
+
+    if (filteredDbNodes.length > 0) {
       return NextResponse.json({
         success: true,
-        nodes,
-        pageInfo: { page, limit, hasNextPage: nodes.length === limit },
+        nodes: filteredDbNodes,
+        pageInfo: { page, limit, hasNextPage: filteredDbNodes.length === limit },
         source: "local_fallback",
       });
     }

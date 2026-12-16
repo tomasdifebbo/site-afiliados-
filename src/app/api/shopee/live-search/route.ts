@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searchProductOffers, ShopeeApiError } from "@/lib/shopee";
+import { searchProductOffers, ShopeeApiError, type ShopeeProductOffer } from "@/lib/shopee";
 import { prisma } from "@/lib/prisma";
 import { buildMercadoLivreAffiliateUrl } from "@/lib/mercadolivre";
 import { classifySearchProduct, deduplicateSearchResults } from "@/lib/searchRelevance";
+import {
+  filterProductsForSearchQuery,
+  getExpandedSearchQueriesForTerm,
+  inferCategoryFromQuery,
+} from "@/lib/categoryRelevance";
 
 export const dynamic = "force-dynamic";
 
@@ -29,88 +34,133 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Tentativa 1: Busca ao vivo na Open API da Shopee
-  try {
-    const result = await searchProductOffers({
-      keyword: q,
-      sortType: sort,
-      page,
-      limit,
-    });
-
-    const products = (result.nodes || []).map((node) => {
-      const priceNum = parseFloat(node.price) || 0;
-      const originalPriceNum = node.priceMax ? parseFloat(node.priceMax) : null;
-      const discount = node.priceDiscountRate || (originalPriceNum && originalPriceNum > priceNum
+  const mapShopeeNode = (node: ShopeeProductOffer) => {
+    const priceNum = parseFloat(node.price) || 0;
+    const originalPriceNum = node.priceMax ? parseFloat(node.priceMax) : null;
+    const discount =
+      node.priceDiscountRate ||
+      (originalPriceNum && originalPriceNum > priceNum
         ? Math.round((1 - priceNum / originalPriceNum) * 100)
         : null);
 
-      // Preço e link do Mercado Livre para comparador instantâneo (palavras completas, sem cortar sílabas)
-      const cleanWords = (node.productName || "")
-        .replace(/\bprego\b/gi, "unha")
-        .replace(/[/\\|()[\]{}+]+/g, " ")
-        .replace(
-          /\b(envio imediato|pronta entrega|original|promoção|promocao|oferta|alta precisão|alta precisao|frete gratis|frete grátis)\b/gi,
-          " "
-        )
-        .replace(/[^\w\sáéíóúâêîôûãõç]/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .split(" ")
-        .filter((w: string) => w.length >= 2 || /^\d+$/.test(w))
-        .slice(0, 7);
+    // Preço e link do Mercado Livre para comparador instantâneo (palavras completas, sem cortar sílabas)
+    const cleanWords = (node.productName || "")
+      .replace(/\bprego\b/gi, "unha")
+      .replace(/[/\\|()[\]{}+]+/g, " ")
+      .replace(
+        /\b(envio imediato|pronta entrega|original|promoção|promocao|oferta|alta precisão|alta precisao|frete gratis|frete grátis)\b/gi,
+        " "
+      )
+      .replace(/[^\w\sáéíóúâêîôûãõç]/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(" ")
+      .filter((w: string) => w.length >= 2 || /^\d+$/.test(w))
+      .slice(0, 7);
 
-      const mlSlug = cleanWords
-        .join(" ")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9 ]/g, " ")
-        .trim()
-        .replace(/\s+/g, "-")
-        .replace(/^-+|-+$/g, "");
+    const mlSlug = cleanWords
+      .join(" ")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9 ]/g, " ")
+      .trim()
+      .replace(/\s+/g, "-")
+      .replace(/^-+|-+$/g, "");
 
-      const rawMlLink = `https://lista.mercadolivre.com.br/${mlSlug}`;
-      const mlLink = buildMercadoLivreAffiliateUrl(rawMlLink);
-      const salesNum = node.sales || 0;
-      const ratingNum = parseFloat(node.ratingStar) || 4.8;
-      const relevance = classifySearchProduct(node.productName, q, priceNum, salesNum, ratingNum);
+    const rawMlLink = `https://lista.mercadolivre.com.br/${mlSlug}`;
+    const mlLink = buildMercadoLivreAffiliateUrl(rawMlLink);
+    const salesNum = node.sales || 0;
+    const ratingNum = parseFloat(node.ratingStar) || 4.8;
+    const relevance = classifySearchProduct(node.productName, q, priceNum, salesNum, ratingNum);
 
-      return {
-        id: String(node.itemId),
-        itemId: String(node.itemId),
-        shopId: String(node.shopId),
-        name: node.productName,
-        price: priceNum,
-        originalPrice: originalPriceNum,
-        discountRate: discount,
-        imageUrl: node.imageUrl,
-        affiliateLink: node.offerLink || node.productLink,
-        mlPrice: null,
-        mlLink,
-        sales: salesNum,
-        ratingStar: ratingNum,
-        shopName: node.shopName || "Shopee Oficial",
-        isLiveShopee: true,
-        productGroup: relevance.group,
-        relevanceScore: relevance.relevanceScore,
-        isCrossPlatformMismatch: relevance.isCrossPlatformMismatch,
-      };
+    return {
+      id: String(node.itemId),
+      itemId: String(node.itemId),
+      shopId: String(node.shopId),
+      name: node.productName,
+      price: priceNum,
+      originalPrice: originalPriceNum,
+      discountRate: discount,
+      imageUrl: node.imageUrl,
+      affiliateLink: node.offerLink || node.productLink,
+      mlPrice: null,
+      mlLink,
+      sales: salesNum,
+      ratingStar: ratingNum,
+      shopName: node.shopName || "Shopee Oficial",
+      isLiveShopee: true,
+      productGroup: relevance.group,
+      relevanceScore: relevance.relevanceScore,
+      isCrossPlatformMismatch: relevance.isCrossPlatformMismatch,
+    };
+  };
+
+  // Tentativa 1: Busca ao vivo na Open API da Shopee
+  try {
+    const inferredCategory = inferCategoryFromQuery(q);
+    const expandedQueries = inferredCategory
+      ? getExpandedSearchQueriesForTerm(q, inferredCategory).slice(0, 3)
+      : [q];
+
+    const result = await searchProductOffers({
+      keyword: expandedQueries[0],
+      sortType: sort,
+      page,
+      limit: Math.min(48, Math.max(limit, 30)),
     });
 
-    const filteredLive = products.filter((p) => !p.isCrossPlatformMismatch);
+    const primaryMapped = (result.nodes || []).map(mapShopeeNode);
+    const primaryNoMismatch = primaryMapped.filter((p) => !p.isCrossPlatformMismatch);
+    let collectedFiltered = filterProductsForSearchQuery(q, primaryNoMismatch);
+    let hasNextPage = Boolean(result.pageInfo?.hasNextPage);
+
+    // Se a query mapeia para uma categoria (ex.: "ferramentas") e o filtro reduziu para poucos itens,
+    // complementa automaticamente com os termos expandidos (ex.: "furadeira parafusadeira", "esmerilhadeira")
+    const minTarget = Math.min(limit, 12);
+    if (inferredCategory && collectedFiltered.length < minTarget && expandedQueries.length > 1) {
+      for (const extraKw of expandedQueries.slice(1)) {
+        try {
+          const extraRes = await searchProductOffers({
+            keyword: extraKw,
+            sortType: sort,
+            page,
+            limit: Math.min(36, Math.max(limit, 24)),
+          });
+          if (extraRes.pageInfo?.hasNextPage) hasNextPage = true;
+          const extraMapped = (extraRes.nodes || [])
+            .map(mapShopeeNode)
+            .filter((p) => !p.isCrossPlatformMismatch);
+          const extraFiltered = filterProductsForSearchQuery(q, extraMapped);
+          collectedFiltered = filterProductsForSearchQuery(q, [...collectedFiltered, ...extraFiltered]);
+          if (collectedFiltered.length >= limit) break;
+        } catch {
+          // Mantém resultados já coletados se a query complementar falhar
+        }
+      }
+    }
+
+    const basePool =
+      collectedFiltered.length > 0
+        ? collectedFiltered
+        : primaryNoMismatch.length >= 4
+        ? primaryNoMismatch
+        : primaryMapped;
+
     const sortedProducts = deduplicateSearchResults(
-      (filteredLive.length >= 4 ? filteredLive : products).sort(
-        (a, b) => b.relevanceScore - a.relevanceScore
-      )
-    );
+      [...basePool].sort((a, b) => b.relevanceScore - a.relevanceScore)
+    ).slice(0, limit);
 
     return NextResponse.json({
       success: true,
       keyword: q,
       products: sortedProducts,
       total: sortedProducts.length,
-      pageInfo: result.pageInfo,
+      pageInfo: {
+        page: result.pageInfo?.page ?? page,
+        limit,
+        hasNextPage,
+      },
       source: "shopee_api",
     });
   } catch (error: any) {
@@ -135,7 +185,7 @@ export async function GET(request: NextRequest) {
         }),
       ]);
 
-      const formattedLocal = deduplicateSearchResults(
+      const rawFormattedLocal = deduplicateSearchResults(
         localProducts
           .map((p) => {
             const priceNum = p.price || 0;
@@ -169,6 +219,9 @@ export async function GET(request: NextRequest) {
           .filter((p) => !p.isCrossPlatformMismatch)
           .sort((a, b) => b.relevanceScore - a.relevanceScore)
       );
+
+      const queryFilteredLocal = filterProductsForSearchQuery(q, rawFormattedLocal);
+      const formattedLocal = queryFilteredLocal.length > 0 ? queryFilteredLocal : rawFormattedLocal;
 
       return NextResponse.json({
         success: true,
