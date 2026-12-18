@@ -1,8 +1,15 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { getShopeeBookmarkletCode } from "@/lib/shopeeBookmarklet";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { safeResponseJson } from "@/lib/safeJson";
+import { InvideoSlidesCard } from "./components/InvideoSlidesCard";
+import {
+  DEFAULT_SITE_URL,
+  DEFAULT_VOICE_ID,
+  VOICE_OPTIONS,
+  generateShortsVideoTags,
+} from "@/lib/youtubeVideoConfig";
+import { buildPromoAdCopy } from "@/lib/videoPostingKit";
 import {
   Sparkles,
   Film,
@@ -29,12 +36,14 @@ import {
 } from "lucide-react";
 
 interface ProductItem {
+  productId?: string;
   itemId: string | number;
   shopId: string | number;
   productName: string;
   price: string | number;
   imageUrl: string;
   sales?: number;
+  clicks?: number;
   priceDiscountRate?: number;
   discountRate?: number;
   productLink?: string;
@@ -42,6 +51,7 @@ interface ProductItem {
   videoUrl?: string | null;
   slug?: string;
   maskedUrl?: string;
+  isFlashDeal?: boolean;
 }
 
 interface YouTubeAchadinhoVideo {
@@ -72,21 +82,25 @@ interface SavedVideo {
 }
 
 const TRENDING_TABS = [
+  { id: "flash_deals", label: "⚡ Ofertas Relâmpago", keyword: "" },
+  { id: "most_clicked", label: "📈 Mais Clicados do Site", keyword: "" },
   { id: "youtube", label: "▶️ Achadinhos do YouTube", keyword: "" },
   { id: "top_geral", label: "🔥 Top Mais Vendidos Shopee", keyword: "" },
+  { id: "natal", label: "🎄 Natal & Decoração", keyword: "pisca pisca natal" },
   { id: "tecnologia", label: "📱 Tecnologia & Eletrônicos", keyword: "celular" },
   { id: "fone_smart", label: "🎧 Fone Bluetooth & Smartwatch", keyword: "smartwatch" },
   { id: "casa", label: "🏠 Casa & Organização", keyword: "organizador" },
-  { id: "cozinha", label: "🍳 Cozinha & Utensílios", keyword: "cozinha" },
+  { id: "cozinha", label: "🍳 Cozinha & Utensílios", keyword: "utensilios cozinha" },
   { id: "beleza", label: "💄 Beleza & Skincare", keyword: "maquiagem" },
   { id: "moda", label: "👟 Moda & Acessórios", keyword: "tenis" },
-  { id: "infantil", label: "🧸 Brinquedos & Infantil", keyword: "brinquedo infantil" },
+  { id: "infantil", label: "🧸 Brinquedos & Infantil", keyword: "brinquedo" },
   { id: "ferramentas", label: "🛠️ Ferramentas & Auto", keyword: "furadeira" },
   { id: "fitness", label: "💪 Fitness & Saúde", keyword: "academia" },
 ];
 
 const YT_CATEGORIES = [
   { id: "todos", label: "🔥 Todos", query: "achadinhos da shopee" },
+  { id: "natal", label: "🎄 Natal & Decoração", query: "achadinhos da shopee natal decoracao" },
   { id: "casa", label: "🏠 Casa & Organização", query: "achadinhos da shopee casa organizacao" },
   { id: "cozinha", label: "🍳 Cozinha", query: "achadinhos da shopee cozinha" },
   { id: "tecnologia", label: "📱 Tecnologia & Gadgets", query: "achadinhos da shopee tecnologia gadgets" },
@@ -97,19 +111,75 @@ const YT_CATEGORIES = [
   { id: "fitness", label: "💪 Fitness & Academia", query: "achadinhos da shopee fitness academia" },
 ];
 
-export function DarkVideoPipeline() {
-  // Controle do Passo Ativo (1 a 4)
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+type YtSortMode = "padrao" | "mais_vendidos" | "mais_procurados";
 
-  // ── PASSO 1: Busca e Seleção de Mais Vendidos ──
-  const [activeTab, setActiveTab] = useState("top_geral");
+const YT_SORT_OPTIONS: { id: YtSortMode; label: string; title: string }[] = [
+  { id: "padrao", label: "🎬 Ordem dos vídeos", title: "Ordem original retornada pelo YouTube" },
+  { id: "mais_vendidos", label: "🔥 Mais vendidos", title: "Ordena pelos produtos com maior número de vendas na Shopee" },
+  { id: "mais_procurados", label: "📈 Mais procurados", title: "Ordena pelos vídeos mais vistos no YouTube e produtos mais citados/buscados" },
+];
+
+function parseViewsCount(views?: string): number {
+  if (!views) return 0;
+  const s = views.toLowerCase().trim();
+  const match = s.match(/(\d+(?:[.,]\d+)?)/);
+  if (!match) return 0;
+  const hasBi = /\bbi\b|\b\d+(?:[.,]\d+)?\s*b\b/.test(s);
+  const hasMi = /\bmi\b|\bmilh(?:ão|ões|ao|oes)\b|\d+(?:[.,]\d+)?\s*m\b/.test(s);
+  const hasMil = /\bmil\b|\d+(?:[.,]\d+)?\s*k\b/.test(s);
+  if (hasBi || hasMi || hasMil) {
+    const num = Number(match[1].replace(",", "."));
+    if (!Number.isFinite(num)) return 0;
+    if (hasBi) return num * 1_000_000_000;
+    if (hasMi) return num * 1_000_000;
+    return num * 1_000;
+  }
+  const intMatch = s.match(/\d[\d.,]*/);
+  if (!intMatch) return 0;
+  return Number(intMatch[0].replace(/[.,]/g, "")) || 0;
+}
+
+export function DarkVideoPipeline({
+  onSendToLongVideo,
+  initialTab,
+  initialDays,
+  initialProduct,
+}: {
+  onSendToLongVideo?: (prod: {
+    id?: string;
+    itemId?: string;
+    shopId?: string;
+    name: string;
+    price: number;
+    imageUrl: string;
+    link: string;
+    ratingStar?: number;
+    sales?: number;
+    discount?: number;
+    sellerVideoUrl?: string | null;
+  }) => void;
+  initialTab?: string;
+  initialDays?: number;
+  initialProduct?: ProductItem;
+} = {}) {
+  // Controle do Passo Ativo (1 a 4) — se veio de um produto específico no Dashboard, já abre no Passo 2!
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(initialProduct ? 2 : 1);
+  const [voiceId, setVoiceId] = useState<string>(DEFAULT_VOICE_ID);
+  const [withMusic, setWithMusic] = useState<boolean>(true);
+
+  // ── PASSO 1: Busca e Seleção de Mais Vendidos / Mais Clicados ──
+  const [activeTab, setActiveTab] = useState(initialTab || "top_geral");
+  const [mostClickedDays, setMostClickedDays] = useState<number>(initialDays ?? 30);
+  const [flashCategories, setFlashCategories] = useState<Array<{ id: number; name: string }>>([]);
+  const [flashCategoryId, setFlashCategoryId] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [dailyTrendingTerms, setDailyTrendingTerms] = useState<string[]>([]);
   const [trendingProducts, setTrendingProducts] = useState<ProductItem[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(true);
-  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(initialProduct || null);
 
   // ── Achadinhos do YouTube ──
   const [ytVideos, setYtVideos] = useState<YouTubeAchadinhoVideo[]>([]);
@@ -117,6 +187,7 @@ export function DarkVideoPipeline() {
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytOnlyRecent, setYtOnlyRecent] = useState(true);
   const [ytCategory, setYtCategory] = useState("todos");
+  const [ytSort, setYtSort] = useState<YtSortMode>("padrao");
 
   // Sentinel ref para IntersectionObserver (Rolagem Infinita)
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -128,16 +199,16 @@ export function DarkVideoPipeline() {
   currentPageRef.current = currentPage;
   const fetchReqIdRef = useRef(0);
 
-  // ── PASSO 2: Vídeo do Vendedor Shopee ──
-  const [extractingVideo, setExtractingVideo] = useState(false);
-  const [sellerVideoUrl, setSellerVideoUrl] = useState<string | null>(null);
-  const [availableVideos, setAvailableVideos] = useState<Array<{ url: string; title: string; type: string; rating?: number }>>([]);
-  const [customVideoUrlInput, setCustomVideoUrlInput] = useState("");
+  // ── PASSO 2: Vídeo do Produto ──
+  const [desktopShopeeUrl, setDesktopShopeeUrl] = useState<string | null>(null);
+  const [sellerVideoUrl, setSellerVideoUrl] = useState<string | null>(initialProduct?.videoUrl || null);
+  const [availableVideos, setAvailableVideos] = useState<Array<{ url: string; title: string; type: string; rating?: number }>>(
+    initialProduct?.videoUrl ? [{ url: initialProduct.videoUrl, title: "Vídeo do Produto", type: "gallery" }] : []
+  );
   const [uploadingVideo, setUploadingVideo] = useState(false);
-  const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
 
   // Link do Produto Mascarado (/go/[slug])
-  const [maskedLink, setMaskedLink] = useState<string>("");
+  const [maskedLink, setMaskedLink] = useState<string>(initialProduct?.maskedUrl || "");
   const [copiedMaskedLink, setCopiedMaskedLink] = useState(false);
   const [loadingMaskedLink, setLoadingMaskedLink] = useState(false);
 
@@ -150,6 +221,15 @@ export function DarkVideoPipeline() {
   const [copiedPinnedComment, setCopiedPinnedComment] = useState(false);
   const [viralTitles, setViralTitles] = useState<string[]>([]);
   const [copiedTitleIndex, setCopiedTitleIndex] = useState<number | null>(null);
+  const [hookLabel, setHookLabel] = useState("");
+  const [promoAdTitle, setPromoAdTitle] = useState("");
+  const [promoAdText, setPromoAdText] = useState("");
+  const [copiedPromoTitle, setCopiedPromoTitle] = useState(false);
+  const [copiedPromoText, setCopiedPromoText] = useState(false);
+  const [videoTags, setVideoTags] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState("");
+  const [copiedTags, setCopiedTags] = useState(false);
+  const [copiedHashtags, setCopiedHashtags] = useState(false);
   const [narrationAudioUrl, setNarrationAudioUrl] = useState<string | null>(null);
   const [generatingAudio, setGeneratingAudio] = useState(false);
 
@@ -157,6 +237,7 @@ export function DarkVideoPipeline() {
   const [isRendering, setIsRendering] = useState(false);
   const [renderProgress, setRenderProgress] = useState("");
   const [finalVideoUrl, setFinalVideoUrl] = useState<string | null>(null);
+  const [finalCloudPublished, setFinalCloudPublished] = useState(false);
 
   // ── Histórico de Vídeos Gerados ──
   const [savedVideos, setSavedVideos] = useState<SavedVideo[]>([]);
@@ -223,12 +304,96 @@ export function DarkVideoPipeline() {
     }
   };
 
+  // Carregar produtos mais clicados no site (dados reais da tabela Click)
+  const fetchMostClickedProducts = async (daysOverride?: number) => {
+    const reqId = ++fetchReqIdRef.current;
+    const targetDays = daysOverride !== undefined ? daysOverride : mostClickedDays;
+    setTrendingProducts([]);
+    setHasNextPage(false);
+    setLoadingProducts(true);
+    setCurrentPage(1);
+    try {
+      const res = await fetch(`/api/admin/youtube/most-clicked?days=${targetDays}&limit=30`);
+      const data = await safeResponseJson(res);
+      if (reqId !== fetchReqIdRef.current) return;
+      setTrendingProducts(Array.isArray(data.nodes) ? data.nodes : []);
+    } catch (e: any) {
+      console.warn("Erro ao buscar mais clicados:", e?.message || e);
+    } finally {
+      if (reqId === fetchReqIdRef.current) {
+        setLoadingProducts(false);
+      }
+    }
+  };
+
+  // Carregar produtos das Ofertas Relâmpago da Shopee (com paginação completa nas próximas páginas)
+  const fetchFlashDealProducts = async (
+    catIdOverride?: number,
+    bypassCache = false,
+    pageNum = 1,
+    append = false
+  ) => {
+    const reqId = ++fetchReqIdRef.current;
+    const targetCat = catIdOverride !== undefined ? catIdOverride : flashCategoryId;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setTrendingProducts([]);
+      setHasNextPage(false);
+      setLoadingProducts(true);
+      setCurrentPage(1);
+    }
+    try {
+      const params = new URLSearchParams({
+        categoryId: String(targetCat),
+        limit: pageNum === 1 ? "60" : "50",
+        page: String(pageNum),
+        sort: "popular",
+      });
+      if (bypassCache) params.set("refresh", "1");
+      const res = await fetch(`/api/admin/youtube/flash-deals?${params.toString()}`);
+      const data = await safeResponseJson(res);
+      if (reqId !== fetchReqIdRef.current) return;
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        setFlashCategories(data.categories);
+      }
+      const incoming: ProductItem[] = Array.isArray(data.nodes) ? data.nodes : [];
+      if (append) {
+        setTrendingProducts((prev) => {
+          const seen = new Set(prev.map((p) => String(p.itemId || p.productId || "")));
+          const fresh = incoming.filter((p) => {
+            const key = String(p.itemId || p.productId || "");
+            if (!key || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          return [...prev, ...fresh];
+        });
+      } else {
+        setTrendingProducts(incoming);
+      }
+      setCurrentPage(pageNum);
+      setHasNextPage(Boolean(data.hasNextPage));
+    } catch (e: any) {
+      console.warn("Erro ao buscar ofertas relâmpago:", e?.message || e);
+    } finally {
+      if (reqId === fetchReqIdRef.current) {
+        setLoadingProducts(false);
+        setLoadingMore(false);
+      }
+    }
+  };
+
   const handleLoadMore = useCallback(() => {
     if (loadingMoreRef.current || !hasNextPageRef.current) return;
-    if (activeTab === "youtube") return;
+    if (activeTab === "youtube" || activeTab === "most_clicked") return;
+    if (activeTab === "flash_deals") {
+      fetchFlashDealProducts(flashCategoryId, false, currentPageRef.current + 1, true);
+      return;
+    }
     const currentKeyword = searchQuery.trim() || TRENDING_TABS.find(t => t.id === activeTab)?.keyword || "";
     fetchTrendingProducts(currentKeyword, currentPageRef.current + 1, true, activeTab);
-  }, [searchQuery, activeTab]);
+  }, [searchQuery, activeTab, flashCategoryId]);
 
   // Observer para Rolagem Infinita automática
   useEffect(() => {
@@ -251,46 +416,97 @@ export function DarkVideoPipeline() {
   }, [currentStep, handleLoadMore]);
 
   useEffect(() => {
-    fetchTrendingProducts();
+    if (initialTab === "most_clicked") {
+      setActiveTab("most_clicked");
+      fetchMostClickedProducts(initialDays ?? 30);
+    } else if (initialTab === "flash_deals") {
+      setActiveTab("flash_deals");
+      fetchFlashDealProducts(0);
+    } else if (!initialProduct) {
+      fetchTrendingProducts();
+    }
     fetchSavedVideos();
 
-    // Se a página foi aberta com parâmetros de vídeo da Shopee (via Bookmarklet)
+    fetch("/api/shopee/trending-searches?limit=10")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.terms)) {
+          setDailyTrendingTerms(
+            d.terms
+              .map((t: { term?: string }) => t?.term)
+              .filter((t: unknown): t is string => typeof t === "string" && t.length > 0)
+              .slice(0, 8)
+          );
+        }
+      })
+      .catch(() => {});
+
+    // Se veio do botão "Gerar Short" de um produto Mais Clicado no Dashboard /admin:
+    // o produto já veio pré-carregado do servidor (Passo 2), então só assegura link e URL do anúncio.
+    if (initialProduct) {
+      ensureMaskedLink(initialProduct);
+      const hasIds =
+        /^\d{4,20}$/.test(String(initialProduct.shopId || "")) &&
+        /^\d{5,20}$/.test(String(initialProduct.itemId || ""));
+      setDesktopShopeeUrl(
+        hasIds
+          ? `https://shopee.com.br/product/${initialProduct.shopId}/${initialProduct.itemId}`
+          : initialProduct.productLink || initialProduct.offerLink || null
+      );
+    }
+
+    // Se a página foi aberta com parâmetros de produto (via Radar ou link direto)
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const urlVideo = params.get("videoUrl");
-      const pName = params.get("productName");
-      const pPrice = params.get("price");
-      const pImg = params.get("imageUrl");
-      const pLink = params.get("affiliateLink");
+      const urlVideo = params.get("videoUrl")?.trim() || "";
+      const pName = params.get("productName")?.trim() || "";
+      const pPrice = params.get("price")?.trim() || "0";
+      const pImg = params.get("imageUrl")?.trim() || "";
+      const pAffiliateLink = params.get("affiliateLink")?.trim() || "";
+      const pProductLink = params.get("productLink")?.trim() || pAffiliateLink;
+      const pItemId = params.get("itemId")?.trim() || "";
+      const pShopId = params.get("shopId")?.trim() || "";
+      const pSalesRaw = Number(params.get("sales") || "");
+      const pDiscountRaw = Number(params.get("discountRate") || "");
 
       if (urlVideo) {
         setSellerVideoUrl(urlVideo);
         setAvailableVideos([
-          { url: urlVideo, title: "Vídeo Puxado da Shopee (Galeria/Comentário)", type: "shopee" }
+          { url: urlVideo, title: "Vídeo Selecionado", type: "shopee" }
         ]);
-        if (pName) {
-          const item: ProductItem = {
-            productName: pName,
-            price: pPrice || "0",
-            imageUrl: pImg || "",
-            productLink: pLink || "",
-            itemId: "puxado-" + Date.now(),
-            shopId: "shopee",
-          };
-          setSelectedProduct(item);
-          ensureMaskedLink(item);
-          setCurrentStep(2);
-        }
+      }
+
+      if (!initialProduct && pName) {
+        const hasNumericIds = /^\d{4,20}$/.test(pShopId) && /^\d{5,20}$/.test(pItemId);
+        const item: ProductItem = {
+          productName: pName,
+          price: pPrice,
+          imageUrl: pImg,
+          productLink: pProductLink,
+          offerLink: pAffiliateLink || pProductLink,
+          itemId: pItemId || "radar-" + Date.now(),
+          shopId: pShopId || "shopee",
+          sales: Number.isFinite(pSalesRaw) && pSalesRaw > 0 ? pSalesRaw : undefined,
+          discountRate: Number.isFinite(pDiscountRaw) && pDiscountRaw > 0 ? pDiscountRaw : undefined,
+          priceDiscountRate: Number.isFinite(pDiscountRaw) && pDiscountRaw > 0 ? pDiscountRaw : undefined,
+          videoUrl: urlVideo || null,
+        };
+        setSelectedProduct(item);
+        setDesktopShopeeUrl(
+          hasNumericIds
+            ? `https://shopee.com.br/product/${pShopId}/${pItemId}`
+            : pProductLink || pAffiliateLink || null
+        );
+        ensureMaskedLink(item);
+        setCurrentStep(2);
       }
     }
   }, []);
 
-  // Assegura link mascarado oficial no banco (/go/[slug])
+  // Assegura link mascarado oficial no banco (/go/[slug]) sempre com domínio público oficial
   const ensureMaskedLink = async (prod: ProductItem): Promise<string> => {
     setLoadingMaskedLink(true);
-    const origin = typeof window !== "undefined" && window.location.origin.includes("localhost")
-      ? window.location.origin
-      : "https://achadinhosdodia.com.br";
+    const origin = DEFAULT_SITE_URL;
     try {
       const res = await fetch("/api/admin/products/ensure-masked", {
         method: "POST",
@@ -334,6 +550,14 @@ export function DarkVideoPipeline() {
     if (tab.id === "youtube") {
       setYtCategory("todos");
       fetchYouTubeAchadinhos();
+      return;
+    }
+    if (tab.id === "most_clicked") {
+      fetchMostClickedProducts(mostClickedDays);
+      return;
+    }
+    if (tab.id === "flash_deals") {
+      fetchFlashDealProducts(flashCategoryId);
       return;
     }
     fetchTrendingProducts(tab.keyword, 1, false, tab.id);
@@ -398,70 +622,15 @@ export function DarkVideoPipeline() {
     } else {
       setAvailableVideos([]);
     }
+    const hasNumericIds =
+      /^\d{4,20}$/.test(String(prod.shopId || "")) && /^\d{5,20}$/.test(String(prod.itemId || ""));
+    setDesktopShopeeUrl(
+      hasNumericIds
+        ? `https://shopee.com.br/product/${prod.shopId}/${prod.itemId}`
+        : prod.productLink || prod.offerLink || null
+    );
     setCurrentStep(2);
     ensureMaskedLink(prod);
-
-    // Se já não tiver vídeo, tenta extrair imediatamente
-    if (!prod.videoUrl) {
-      extractSellerVideoForProduct(prod);
-    }
-  };
-
-  // ── Extrair Vídeo do Vendedor (Passo 2) ──
-  const extractSellerVideoForProduct = async (prod: ProductItem) => {
-    setExtractingVideo(true);
-    setSellerVideoUrl(null);
-    setAvailableVideos([]);
-    try {
-      const targetUrl = prod.offerLink || prod.productLink || `https://shopee.com.br/product/${prod.shopId}/${prod.itemId}`;
-      const res = await fetch("/api/admin/shopee/extract-video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: targetUrl }),
-      });
-      const data = await safeResponseJson(res);
-      if (data.success && data.videoUrl) {
-        setSellerVideoUrl(data.videoUrl);
-        if (data.allVideos && data.allVideos.length > 0) {
-          setAvailableVideos(data.allVideos);
-        } else {
-          setAvailableVideos([{ url: data.videoUrl, title: "Vídeo Principal da Shopee", type: "gallery" }]);
-        }
-      }
-    } catch (e: any) {
-      console.warn("Vídeo não encontrado na Shopee:", e.message);
-    } finally {
-      setExtractingVideo(false);
-    }
-  };
-
-  // Extrair vídeo a partir de URL manual colada
-  const handleExtractManualUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customVideoUrlInput.trim()) return;
-    setExtractingVideo(true);
-    try {
-      const res = await fetch("/api/admin/shopee/extract-video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: customVideoUrlInput.trim() }),
-      });
-      const data = await safeResponseJson(res);
-      if (data.success && data.videoUrl) {
-        setSellerVideoUrl(data.videoUrl);
-        if (data.allVideos && data.allVideos.length > 0) {
-          setAvailableVideos(data.allVideos);
-        } else {
-          setAvailableVideos([{ url: data.videoUrl, title: "Vídeo Principal da Shopee", type: "gallery" }]);
-        }
-      } else {
-        alert("Nenhum vídeo do vendedor ou de comentário encontrado para este link.");
-      }
-    } catch (e: any) {
-      alert("Erro ao extrair vídeo: " + e.message);
-    } finally {
-      setExtractingVideo(false);
-    }
   };
 
   // Upload direto de arquivo de vídeo do computador
@@ -478,9 +647,20 @@ export function DarkVideoPipeline() {
         method: "POST",
         body: formData,
       });
+      if (res.status === 401) {
+        alert("Sua sessão de administrador expirou. Vamos abrir /login para autenticar novamente.");
+        if (typeof window !== "undefined") {
+          window.location.href = "/login?redirect=/admin/youtube";
+        }
+        return;
+      }
       const data = await safeResponseJson(res);
       if (data.success && data.videoUrl) {
         setSellerVideoUrl(data.videoUrl);
+        setAvailableVideos((prev) => [
+          { url: data.videoUrl, title: `📁 ${file.name}`, type: "upload" },
+          ...prev.filter((v) => v.url !== data.videoUrl),
+        ]);
       } else {
         throw new Error(data.error || "Falha no envio do vídeo");
       }
@@ -489,6 +669,42 @@ export function DarkVideoPipeline() {
     } finally {
       setUploadingVideo(false);
       e.target.value = "";
+    }
+  };
+
+  // Importa automaticamente o vídeo mais recente da pasta Downloads (após clicar em Transferir na Shopee)
+  const handleImportLatestDownload = async () => {
+    setUploadingVideo(true);
+    try {
+      const res = await fetch("/api/admin/video/import-latest-download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: selectedProduct?.productId,
+          maxAgeMinutes: 120,
+        }),
+      });
+      if (res.status === 401) {
+        alert("Sua sessão de administrador expirou. Vamos abrir /login para autenticar novamente.");
+        if (typeof window !== "undefined") {
+          window.location.href = "/login?redirect=/admin/youtube";
+        }
+        return;
+      }
+      const data = await safeResponseJson(res);
+      if (data.success && data.videoUrl) {
+        setSellerVideoUrl(data.videoUrl);
+        setAvailableVideos((prev) => [
+          { url: data.videoUrl, title: `📥 ${data.fileName} (Downloads)`, type: "upload" },
+          ...prev.filter((v) => v.url !== data.videoUrl),
+        ]);
+      } else {
+        throw new Error(data.error || "Nenhum vídeo recente encontrado na pasta Downloads.");
+      }
+    } catch (err: any) {
+      alert("Erro ao puxar vídeo dos Downloads: " + err.message);
+    } finally {
+      setUploadingVideo(false);
     }
   };
 
@@ -504,9 +720,11 @@ export function DarkVideoPipeline() {
         body: JSON.stringify({
           productName: selectedProduct.productName,
           price: Number(selectedProduct.price) || null,
-          categoryName: "Achadinhos Shopee",
+          categoryName: selectedProduct.isFlashDeal ? "Ofertas Relâmpago Shopee" : "Achadinhos Shopee",
           maskedUrl: maskedLink,
+          voiceId,
           withAudio: true,
+          isFlashDeal: Boolean(selectedProduct.isFlashDeal),
         }),
       });
       const data = await safeResponseJson(res);
@@ -515,6 +733,17 @@ export function DarkVideoPipeline() {
         setCaptionText(data.caption || "");
         setPinnedComment(data.pinnedComment || "");
         setViralTitles(Array.isArray(data.viralTitles) ? data.viralTitles : []);
+        setHookLabel(typeof data.hookLabel === "string" ? data.hookLabel : "");
+        setPromoAdTitle(typeof data.promoAdTitle === "string" ? data.promoAdTitle : "");
+        setPromoAdText(typeof data.promoAdText === "string" ? data.promoAdText : "");
+        const nextTags =
+          Array.isArray(data.tags) && data.tags.length > 0
+            ? data.tags
+            : generateShortsVideoTags({
+                productName: selectedProduct.productName,
+                extraTags: Array.isArray(data.hashtags) ? data.hashtags : [],
+              });
+        setVideoTags(nextTags);
         if (data.audioUrl) {
           setNarrationAudioUrl(data.audioUrl);
         }
@@ -528,7 +757,7 @@ export function DarkVideoPipeline() {
     }
   };
 
-  // Gerar ou regravar apenas o áudio para o texto editado
+  // Gerar ou regravar apenas o áudio para o texto editado (usando Gemini 3.8 TTS voz humana!)
   const handleRegenerateAudio = async () => {
     if (!scriptText.trim()) return;
     setGeneratingAudio(true);
@@ -538,13 +767,16 @@ export function DarkVideoPipeline() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           productName: selectedProduct?.productName || "Achadinho",
+          customScriptText: scriptText.trim(),
+          voiceId,
           withAudio: true,
         }),
       });
       const data = await safeResponseJson(res);
-      if (data.audioUrl) {
-        setNarrationAudioUrl(data.audioUrl);
+      if (!res.ok || !data.audioUrl) {
+        throw new Error(data.error || "Não foi possível regravar o áudio");
       }
+      setNarrationAudioUrl(data.audioUrl);
     } catch (e: any) {
       alert("Erro ao sintetizar áudio: " + e.message);
     } finally {
@@ -580,11 +812,21 @@ export function DarkVideoPipeline() {
           affiliateLink: maskedLink || selectedProduct.offerLink || selectedProduct.productLink,
           sales: selectedProduct.sales,
           discountRate: selectedProduct.priceDiscountRate || selectedProduct.discountRate,
+          voiceId,
+          withMusic,
+          viralTitles,
+          pinnedComment,
+          tags: effectiveVideoTags,
+          hookLabel: hookLabel || undefined,
+          promoAdTitle: effectivePromoCopy.promoAdTitle,
+          promoAdText: effectivePromoCopy.promoAdText,
+          isFlashDeal: Boolean(selectedProduct.isFlashDeal),
         }),
       });
       const data = await safeResponseJson(res);
       if (data.success && data.videoUrl) {
         setFinalVideoUrl(data.videoUrl);
+        setFinalCloudPublished(Boolean(data.cloudPublished));
         await fetchSavedVideos();
       } else {
         throw new Error(data.error || "Falha ao renderizar vídeo.");
@@ -616,6 +858,65 @@ export function DarkVideoPipeline() {
     setTimeout(() => setCopiedTitleIndex(null), 2500);
   };
 
+  // Garante que sempre existam tags SEO prontas mesmo se o usuário avançar direto pro Passo 4
+  const effectiveVideoTags = useMemo(() => {
+    if (videoTags.length > 0) return videoTags;
+    if (!selectedProduct) return [];
+    return generateShortsVideoTags({ productName: selectedProduct.productName });
+  }, [videoTags, selectedProduct]);
+
+  const effectivePromoCopy = useMemo(() => {
+    const fallback = buildPromoAdCopy({
+      titleOrProduct: selectedProduct?.productName || "Achadinhos da Shopee",
+      siteUrl: DEFAULT_SITE_URL,
+    });
+    return {
+      promoAdTitle: promoAdTitle.trim() || fallback.promoAdTitle,
+      promoAdText: promoAdText.trim() || fallback.promoAdText,
+    };
+  }, [promoAdTitle, promoAdText, selectedProduct]);
+
+  const tagsAsCommaString = useMemo(() => effectiveVideoTags.join(", "), [effectiveVideoTags]);
+
+  const tagsAsHashtagsString = useMemo(
+    () =>
+      effectiveVideoTags
+        .slice(0, 10)
+        .map((t) => "#" + t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "").toLowerCase())
+        .filter((h) => h.length > 2)
+        .join(" "),
+    [effectiveVideoTags]
+  );
+
+  const handleCopyTags = () => {
+    if (!tagsAsCommaString) return;
+    navigator.clipboard.writeText(tagsAsCommaString);
+    setCopiedTags(true);
+    setTimeout(() => setCopiedTags(false), 2500);
+  };
+
+  const handleCopyHashtags = () => {
+    if (!tagsAsHashtagsString) return;
+    navigator.clipboard.writeText(tagsAsHashtagsString);
+    setCopiedHashtags(true);
+    setTimeout(() => setCopiedHashtags(false), 2500);
+  };
+
+  const handleAddCustomTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newTagInput.replace(/^#+/, "").replace(/[,]+/g, " ").trim().toLowerCase();
+    if (!cleaned) return;
+    const base = effectiveVideoTags;
+    if (!base.some((t) => t.toLowerCase() === cleaned)) {
+      setVideoTags([...base, cleaned]);
+    }
+    setNewTagInput("");
+  };
+
+  const handleRemoveTag = (tagToRemove: string) => {
+    setVideoTags(effectiveVideoTags.filter((t) => t !== tagToRemove));
+  };
+
   const handleResetWorkflow = () => {
     setSelectedProduct(null);
     setSellerVideoUrl(null);
@@ -623,7 +924,10 @@ export function DarkVideoPipeline() {
     setCaptionText("");
     setPinnedComment("");
     setViralTitles([]);
+    setVideoTags([]);
+    setNewTagInput("");
     setFinalVideoUrl(null);
+    setFinalCloudPublished(false);
     setMaskedLink("");
     setCurrentStep(1);
   };
@@ -653,6 +957,24 @@ export function DarkVideoPipeline() {
                 -{discount}%
               </div>
             ) : null}
+            {typeof p.clicks === "number" && p.clicks > 0 && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: "8px",
+                  left: "8px",
+                  background: "rgba(234, 88, 12, 0.94)",
+                  color: "#fff",
+                  fontSize: "0.72rem",
+                  fontWeight: 900,
+                  padding: "3px 8px",
+                  borderRadius: "7px",
+                  boxShadow: "0 2px 6px rgba(0,0,0,0.25)",
+                }}
+              >
+                👆 {p.clicks} {p.clicks === 1 ? "clique" : "cliques"}
+              </div>
+            )}
             {p.matchType && (
               <div
                 title={p.matchType === "link" ? "Produto exato do link na descrição do vídeo" : "Produto similar encontrado pelo nome citado no vídeo"}
@@ -683,7 +1005,7 @@ export function DarkVideoPipeline() {
           </div>
         </div>
 
-        <div style={{ padding: "12px", borderTop: "1px solid #f1f5f9" }}>
+        <div style={{ padding: "12px", borderTop: "1px solid #f1f5f9", display: "flex", flexDirection: "column", gap: "6px" }}>
           <button
             onClick={() => handleSelectProduct(p)}
             style={{
@@ -694,12 +1016,90 @@ export function DarkVideoPipeline() {
               boxShadow: "0 4px 12px rgba(255,87,34,0.3)"
             }}
           >
-            👉 Criar Vídeo Deste Produto
+            Criar Shorts 9:16 Deste Produto
           </button>
+          {onSendToLongVideo && (
+            <button
+              type="button"
+              onClick={() =>
+                onSendToLongVideo({
+                  id: String(p.itemId),
+                  itemId: String(p.itemId),
+                  shopId: String(p.shopId),
+                  name: p.productName,
+                  price: priceNum,
+                  imageUrl: p.imageUrl,
+                  link: p.offerLink || p.productLink || "",
+                  ratingStar: 4.8,
+                  sales: p.sales || 0,
+                  discount: discount || undefined,
+                  sellerVideoUrl: p.videoUrl || null,
+                })
+              }
+              style={{
+                width: "100%", padding: "7px 10px", borderRadius: "9px",
+                border: "1px solid #cbd5e1", background: "#f8fafc", color: "#334155",
+                fontWeight: 700, fontSize: "0.76rem", cursor: "pointer",
+              }}
+            >
+              ➕ Enviar p/ Vídeo Longo 16:9
+            </button>
+          )}
         </div>
       </div>
     );
   };
+
+  const displayedYtVideos = useMemo(() => {
+    if (ytSort === "padrao") return ytVideos;
+
+    const mentionFreq = new Map<string, number>();
+    for (const video of ytVideos) {
+      for (const prod of video.products) {
+        const key = String(prod.itemId);
+        mentionFreq.set(key, (mentionFreq.get(key) || 0) + 1);
+      }
+    }
+
+    if (ytSort === "mais_vendidos") {
+      return ytVideos
+        .map((video) => ({
+          ...video,
+          products: [...video.products].sort((a, b) => {
+            const salesDiff = (b.sales || 0) - (a.sales || 0);
+            if (salesDiff !== 0) return salesDiff;
+            const discB = b.priceDiscountRate ?? b.discountRate ?? 0;
+            const discA = a.priceDiscountRate ?? a.discountRate ?? 0;
+            return discB - discA;
+          }),
+        }))
+        .sort((a, b) => {
+          const maxA = a.products[0]?.sales || 0;
+          const maxB = b.products[0]?.sales || 0;
+          if (maxB !== maxA) return maxB - maxA;
+          const sumA = a.products.reduce((acc, p) => acc + (p.sales || 0), 0);
+          const sumB = b.products.reduce((acc, p) => acc + (p.sales || 0), 0);
+          return sumB - sumA;
+        });
+    }
+
+    return ytVideos
+      .map((video) => ({
+        ...video,
+        products: [...video.products].sort((a, b) => {
+          const freqDiff =
+            (mentionFreq.get(String(b.itemId)) || 0) -
+            (mentionFreq.get(String(a.itemId)) || 0);
+          if (freqDiff !== 0) return freqDiff;
+          return (b.sales || 0) - (a.sales || 0);
+        }),
+      }))
+      .sort((a, b) => {
+        const viewsDiff = parseViewsCount(b.views) - parseViewsCount(a.views);
+        if (viewsDiff !== 0) return viewsDiff;
+        return b.products.length - a.products.length;
+      });
+  }, [ytVideos, ytSort]);
 
   return (
     <div style={{ maxWidth: "1200px", margin: "0 auto", paddingBottom: "4rem" }}>
@@ -843,6 +1243,58 @@ export function DarkVideoPipeline() {
             </form>
           </div>
 
+          {/* Atalhos de 1 clique: Buscas em Alta Hoje na Shopee */}
+          {dailyTrendingTerms.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "6px",
+                marginBottom: "0.85rem",
+                padding: "8px 12px",
+                borderRadius: "12px",
+                background: "#fff7f2",
+                border: "1px solid rgba(255, 87, 34, 0.2)",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  fontWeight: 800,
+                  color: "#ee4d2d",
+                  marginRight: "4px",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                🔥 Buscas em alta hoje:
+              </span>
+              {dailyTrendingTerms.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("top_geral");
+                    setSearchQuery(term);
+                    fetchTrendingProducts(term, 1, false, "top_geral");
+                  }}
+                  style={{
+                    border: "1px solid rgba(255, 87, 34, 0.28)",
+                    background: searchQuery === term ? "#FF5722" : "#fff",
+                    color: searchQuery === term ? "#fff" : "#334155",
+                    borderRadius: "999px",
+                    padding: "4px 11px",
+                    fontSize: "0.75rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Abas de Tendências Oficiais */}
           <div style={{ display: "flex", gap: "8px", overflowX: "auto", paddingBottom: "12px", marginBottom: "1.5rem" }}>
             {TRENDING_TABS.map((tab) => {
@@ -870,6 +1322,153 @@ export function DarkVideoPipeline() {
               );
             })}
           </div>
+
+          {/* Banner das Ofertas Relâmpago */}
+          {activeTab === "flash_deals" && (
+            <div
+              style={{
+                background: "linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)",
+                border: "1px solid #fcd34d",
+                borderRadius: "14px",
+                padding: "12px 16px",
+                marginBottom: "1.25rem",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+                <div>
+                  <div style={{ fontWeight: 900, fontSize: "0.92rem", color: "#92400e" }}>
+                    ⚡ Ofertas Relâmpago da Shopee
+                  </div>
+                  <div style={{ fontSize: "0.78rem", color: "#78350f" }}>
+                    Apenas os Shorts gerados por esta aba recebem a narrativa de promoção válida até o final do dia + aviso de preço atualizado no link do comentário fixado.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchFlashDealProducts(flashCategoryId, true)}
+                  disabled={loadingProducts}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "7px 12px",
+                    borderRadius: "9px",
+                    border: "none",
+                    background: "#d97706",
+                    color: "#fff",
+                    fontWeight: 800,
+                    fontSize: "0.76rem",
+                    cursor: loadingProducts ? "not-allowed" : "pointer",
+                  }}
+                >
+                  <RefreshCw size={13} className={loadingProducts ? "animate-spin" : ""} /> Atualizar Ofertas
+                </button>
+              </div>
+              {flashCategories.length > 0 && (
+                <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingTop: "10px" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlashCategoryId(0);
+                      fetchFlashDealProducts(0);
+                    }}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: "999px",
+                      border: flashCategoryId === 0 ? "none" : "1px solid #fcd34d",
+                      background: flashCategoryId === 0 ? "#b45309" : "#fff",
+                      color: flashCategoryId === 0 ? "#fff" : "#92400e",
+                      fontWeight: 800,
+                      fontSize: "0.74rem",
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Todas
+                  </button>
+                  {flashCategories.map((c, idx) => (
+                    <button
+                      key={`${c.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setFlashCategoryId(c.id);
+                        fetchFlashDealProducts(c.id);
+                      }}
+                      style={{
+                        padding: "5px 11px",
+                        borderRadius: "999px",
+                        border: flashCategoryId === c.id ? "none" : "1px solid #fcd34d",
+                        background: flashCategoryId === c.id ? "#b45309" : "#fff",
+                        color: flashCategoryId === c.id ? "#fff" : "#92400e",
+                        fontWeight: 800,
+                        fontSize: "0.74rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Banner de Período quando na aba Mais Clicados do Site */}
+          {activeTab === "most_clicked" && (
+            <div
+              style={{
+                background: "linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)",
+                border: "1px solid #fdba74",
+                borderRadius: "14px",
+                padding: "12px 16px",
+                marginBottom: "1.25rem",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "10px",
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 900, fontSize: "0.92rem", color: "#9a3412" }}>
+                  📈 Produtos Mais Clicados no Seu Site (Audiência Real!)
+                </div>
+                <div style={{ fontSize: "0.78rem", color: "#7c2d12" }}>
+                  Produtos ordenados pelos cliques reais do seu catálogo — clique em qualquer um para criar Short 9:16 ou mande para o Vídeo Longo 16:9.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {[
+                  { d: 7, label: "7 dias" },
+                  { d: 30, label: "30 dias" },
+                  { d: 90, label: "90 dias" },
+                  { d: 0, label: "Todo período" },
+                ].map((opt) => (
+                  <button
+                    key={opt.d}
+                    type="button"
+                    onClick={() => {
+                      setMostClickedDays(opt.d);
+                      fetchMostClickedProducts(opt.d);
+                    }}
+                    style={{
+                      padding: "6px 11px",
+                      borderRadius: "9px",
+                      border: mostClickedDays === opt.d ? "none" : "1px solid #fdba74",
+                      background: mostClickedDays === opt.d ? "#ea580c" : "#fff",
+                      color: mostClickedDays === opt.d ? "#fff" : "#9a3412",
+                      fontWeight: 800,
+                      fontSize: "0.76rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* ── ACHADINHOS DO YOUTUBE ── */}
           {activeTab === "youtube" ? (
@@ -950,6 +1549,69 @@ export function DarkVideoPipeline() {
                 })}
               </div>
 
+              {/* Filtro / Ordenação: Mais vendidos e Mais procurados */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                  marginBottom: "0.85rem",
+                  padding: "10px 14px",
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "12px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#475569" }}>
+                    Filtrar / Ordenar:
+                  </span>
+                  {YT_SORT_OPTIONS.map((opt) => {
+                    const active = ytSort === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.title}
+                        onClick={() => setYtSort(opt.id)}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: "100px",
+                          border: active ? "none" : "1px solid #cbd5e1",
+                          background: active ? "#0f172a" : "#fff",
+                          color: active ? "#fff" : "#334155",
+                          fontWeight: 800,
+                          fontSize: "0.76rem",
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {ytSort !== "padrao" && (
+                  <span
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      color: "#b91c1c",
+                      background: "#fee2e2",
+                      padding: "3px 10px",
+                      borderRadius: "999px",
+                    }}
+                  >
+                    {ytSort === "mais_vendidos"
+                      ? "Ordenado por vendas na Shopee"
+                      : "Ordenado por visualizações no YouTube"}
+                  </span>
+                )}
+              </div>
+
               <div style={{ fontSize: "0.78rem", color: "#64748b", marginBottom: "1rem" }}>
                 💡 Use a busca acima para trocar o tema (ex: <em>achadinhos cozinha shopee</em>) ou cole o link de um vídeo do YouTube para analisar só ele.
               </div>
@@ -965,7 +1627,7 @@ export function DarkVideoPipeline() {
                 </div>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: "1.75rem" }}>
-                  {ytVideos.map((v) => (
+                  {displayedYtVideos.map((v) => (
                     <div key={v.videoId} style={{ border: "1px solid #e2e8f0", borderRadius: "18px", padding: "1rem", background: "#fafafa" }}>
                       <div style={{ display: "flex", gap: "14px", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap" }}>
                         <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ position: "relative", flexShrink: 0 }}>
@@ -996,7 +1658,7 @@ export function DarkVideoPipeline() {
                         </div>
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "1rem" }}>
-                        {v.products.map((p) => renderProductCard(p, `${v.videoId}-${p.itemId}`))}
+                        {v.products.map((p, idx) => renderProductCard(p, `${v.videoId}-${p.itemId || idx}-${idx}`))}
                       </div>
                     </div>
                   ))}
@@ -1014,7 +1676,7 @@ export function DarkVideoPipeline() {
             </div>
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: "1rem" }}>
-              {trendingProducts.map((p) => renderProductCard(p, String(p.itemId)))}
+              {trendingProducts.map((p, idx) => renderProductCard(p, `${p.itemId || p.productId || "prod"}-${idx}`))}
             </div>
           )}
 
@@ -1078,6 +1740,11 @@ export function DarkVideoPipeline() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "3px" }}>
                     <span style={{ fontSize: "0.72rem", color: "#FF5722", fontWeight: 800 }}>PRODUTO SELECIONADO</span>
+                    {selectedProduct.isFlashDeal && (
+                      <span style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d", fontSize: "0.68rem", fontWeight: 900, padding: "2px 8px", borderRadius: "999px" }}>
+                        ⚡ OFERTA RELÂMPAGO · EXPIRA HOJE
+                      </span>
+                    )}
                     {selectedProduct.price && (
                       <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#16a34a", background: "#dcfce7", padding: "1px 7px", borderRadius: "4px" }}>
                         R$ {Number(selectedProduct.price).toFixed(2).replace(".", ",")}
@@ -1148,22 +1815,16 @@ export function DarkVideoPipeline() {
           </div>
 
           <h2 style={{ fontSize: "1.35rem", fontWeight: 900, margin: "0 0 6px 0", color: "#0f172a" }}>
-            Passo 2: Vídeos da Galeria e Comentários do Produto (Shopee)
+            Passo 2: Vídeo do Produto (Carregar Vídeo ou Criar Slides)
           </h2>
           <p style={{ margin: "0 0 1.5rem 0", color: "#64748b", fontSize: "0.88rem" }}>
-            Vídeos reais da galeria do vendedor ou das avaliações dos clientes aumentam em até 5x a retenção nos Shorts, TikTok e Kwai.
+            Envie um vídeo salvo no computador (ou puxe o último dos Downloads) ou gere um vídeo com slides das fotos do anúncio.
           </p>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "2rem", alignItems: "start" }}>
             {/* Visualizador de Vídeo */}
             <div style={{ background: "#090a0f", borderRadius: "18px", padding: "1.2rem", textAlign: "center", color: "#fff" }}>
-              {extractingVideo ? (
-                <div style={{ padding: "4rem 1rem" }}>
-                  <RefreshCw size={36} className="animate-spin" style={{ margin: "0 auto 14px auto", color: "#FF5722" }} />
-                  <div style={{ fontWeight: 800, fontSize: "1rem", marginBottom: "4px" }}>Buscando Vídeos na Shopee...</div>
-                  <div style={{ fontSize: "0.8rem", color: "#94a3b8" }}>Varrendo galeria oficial e vídeos de avaliações dos clientes</div>
-                </div>
-              ) : sellerVideoUrl ? (
+              {sellerVideoUrl ? (
                 <div>
                   <div style={{ width: "100%", maxHeight: "380px", borderRadius: "12px", overflow: "hidden", background: "#000", marginBottom: "12px" }}>
                     <video key={sellerVideoUrl} src={sellerVideoUrl} controls autoPlay loop playsInline style={{ width: "100%", maxHeight: "380px", objectFit: "contain" }} />
@@ -1173,12 +1834,33 @@ export function DarkVideoPipeline() {
                   </div>
                 </div>
               ) : (
-                <div style={{ padding: "3rem 1rem" }}>
+                <div style={{ padding: "2.5rem 1rem" }}>
                   <img src={selectedProduct.imageUrl} alt="" style={{ width: "120px", height: "120px", borderRadius: "12px", margin: "0 auto 12px auto", objectFit: "cover" }} />
-                  <div style={{ fontWeight: 800, fontSize: "0.95rem", marginBottom: "4px" }}>Nenhum vídeo selecionado ainda</div>
-                  <div style={{ fontSize: "0.78rem", color: "#94a3b8", maxWidth: "280px", margin: "0 auto" }}>
-                    Você pode colar o link do vídeo de um comentário, enviar um arquivo do seu computador ou usar o Extrator 1-Clique ao lado!
+                  <div style={{ fontWeight: 800, fontSize: "0.95rem", marginBottom: "6px" }}>Nenhum vídeo selecionado ainda</div>
+                  <div style={{ fontSize: "0.78rem", color: "#94a3b8", maxWidth: "320px", margin: "0 auto 14px auto", lineHeight: 1.45 }}>
+                    Envie um vídeo salvo no computador (ou puxe o último dos Downloads) ou crie um vídeo com slides das fotos ao lado.
                   </div>
+                  {(desktopShopeeUrl || (/^\d{4,20}$/.test(String(selectedProduct.shopId || "")) && /^\d{5,20}$/.test(String(selectedProduct.itemId || "")))) && (
+                    <a
+                      href={desktopShopeeUrl || `https://shopee.com.br/product/${selectedProduct.shopId}/${selectedProduct.itemId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "9px 14px",
+                        borderRadius: "10px",
+                        background: "linear-gradient(135deg, #FF5722, #FF7A00)",
+                        color: "#fff",
+                        fontWeight: 800,
+                        fontSize: "0.8rem",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <ExternalLink size={14} /> Abrir Anúncio na Shopee (PC)
+                    </a>
+                  )}
                 </div>
               )}
 
@@ -1226,123 +1908,74 @@ export function DarkVideoPipeline() {
               )}
             </div>
 
-            {/* Opções e Ferramentas de Extração de Vídeo */}
+            {/* Opções de Vídeo: Carregar do PC ou Criar Slides */}
             <div style={{ display: "flex", flexDirection: "column", gap: "1.2rem" }}>
-              {/* Opção 1: Extrator 1-Clique na Shopee (Bookmarklet) */}
-              <div style={{ background: "linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)", borderRadius: "16px", padding: "1.25rem", border: "1px solid #bfdbfe" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
-                  <span style={{ fontSize: "1.2rem" }}>⚡</span>
-                  <h4 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 900, color: "#1e3a8a" }}>
-                    Extrator 1-Clique Shopee (Galeria + Comentários)
-                  </h4>
-                </div>
-                <p style={{ margin: "0 0 10px 0", fontSize: "0.82rem", color: "#334155", lineHeight: 1.4 }}>
-                  Arraste o botão abaixo para a <strong>barra de favoritos</strong> do seu navegador. Quando estiver na Shopee vendo a galeria ou os comentários do produto, clique nele para puxar todos os vídeos na hora!
-                </p>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                  <a
-                    href={getShopeeBookmarkletCode()}
-                    onClick={(e) => {
-                      // Se for apenas clicado na própria página
-                      e.preventDefault();
-                      alert("👉 Arraste este botão para a sua Barra de Favoritos do Chrome/Edge (Ctrl+Shift+B para exibir a barra)!");
-                    }}
-                    draggable
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "8px 16px",
-                      background: "linear-gradient(135deg, #FF5722 0%, #FF7A00 100%)",
-                      color: "#fff",
-                      borderRadius: "10px",
-                      fontWeight: 800,
-                      fontSize: "0.82rem",
-                      textDecoration: "none",
-                      boxShadow: "0 3px 10px rgba(255,87,34,0.3)",
-                      cursor: "grab",
-                    }}
-                    title="Arraste para sua barra de favoritos"
-                  >
-                    🎬 Puxar Vídeos Shopee
-                  </a>
-
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(getShopeeBookmarkletCode());
-                      setCopiedBookmarklet(true);
-                      setTimeout(() => setCopiedBookmarklet(false), 2500);
-                    }}
-                    style={{
-                      padding: "8px 12px",
-                      borderRadius: "10px",
-                      background: "#fff",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      color: "#1e293b",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "5px",
-                    }}
-                  >
-                    {copiedBookmarklet ? <Check size={14} color="#15803d" /> : <Copy size={14} />}
-                    {copiedBookmarklet ? "Código Copiado!" : "Copiar Código Favorito"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Opção 2: Colar Link Direto do Vídeo ou do Produto */}
+              {/* Opção 1: Upload direto de arquivo de vídeo */}
               <div style={{ background: "#f8fafc", borderRadius: "16px", padding: "1.25rem", border: "1px solid #e2e8f0" }}>
-                <h4 style={{ margin: "0 0 6px 0", fontSize: "0.92rem", fontWeight: 800, color: "#1e293b", display: "flex", alignItems: "center", gap: "6px" }}>
-                  🔗 Colar Link Direto do Vídeo ou da Shopee
-                </h4>
-                <p style={{ margin: "0 0 10px 0", fontSize: "0.8rem", color: "#64748b", lineHeight: 1.4 }}>
-                  <strong>Dica de ouro:</strong> No site da Shopee, clique com o <em>botão direito</em> em cima de qualquer vídeo (da galeria ou de uma avaliação de comprador) e selecione <strong>&quot;Copiar endereço do vídeo&quot;</strong>, depois cole aqui:
-                </p>
-                <form onSubmit={handleExtractManualUrl} style={{ display: "flex", gap: "8px" }}>
-                  <input
-                    type="text"
-                    value={customVideoUrlInput}
-                    onChange={(e) => setCustomVideoUrlInput(e.target.value)}
-                    placeholder="Cole o link do vídeo (.mp4 / vod.susercontent.com) ou link do produto..."
-                    style={{ flex: 1, padding: "10px 12px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "0.82rem" }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={extractingVideo}
-                    style={{ background: "#0f172a", color: "#fff", border: "none", padding: "10px 16px", borderRadius: "10px", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", whiteSpace: "nowrap" }}
-                  >
-                    {extractingVideo ? "Extraindo..." : "Usar Vídeo"}
-                  </button>
-                </form>
-              </div>
-
-              {/* Opção 3: Upload direto de arquivo de vídeo */}
-              <div style={{ background: "#f8fafc", borderRadius: "16px", padding: "1.25rem", border: "1px solid #e2e8f0" }}>
-                <h4 style={{ margin: "0 0 6px 0", fontSize: "0.92rem", fontWeight: 800, color: "#0f172a", display: "flex", alignItems: "center", gap: "6px" }}>
-                  📁 Ou Enviar Vídeo Salvo no Computador (MP4 / WebM / MOV)
+                <h4 style={{ margin: "0 0 6px 0", fontSize: "0.95rem", fontWeight: 900, color: "#0f172a", display: "flex", alignItems: "center", gap: "6px" }}>
+                  📁 Carregar Vídeo do Computador (MP4 / WebM / MOV)
                 </h4>
                 <p style={{ margin: "0 0 10px 0", fontSize: "0.8rem", color: "#64748b" }}>
-                  Se você baixou um vídeo de review ou gravou no celular, suba diretamente:
+                  Baixe o vídeo clicando em <strong>Transferir</strong> na Shopee e puxe automaticamente o último dos Downloads, ou escolha qualquer arquivo do PC:
                 </p>
-                <label style={{
-                  display: "inline-flex", alignItems: "center", gap: "8px",
-                  padding: "9px 16px", borderRadius: "10px", background: "#334155",
-                  color: "#fff", fontWeight: 700, fontSize: "0.82rem", cursor: uploadingVideo ? "not-allowed" : "pointer"
-                }}>
-                  <Video size={15} />
-                  {uploadingVideo ? "Enviando arquivo..." : "Escolher Arquivo de Vídeo"}
-                  <input
-                    type="file"
-                    accept="video/mp4,video/webm,video/quicktime,video/*"
-                    onChange={handleFileUpload}
+                <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={handleImportLatestDownload}
                     disabled={uploadingVideo}
-                    style={{ display: "none" }}
-                  />
-                </label>
+                    style={{
+                      display: "inline-flex", alignItems: "center", gap: "6px",
+                      padding: "9px 16px", borderRadius: "10px",
+                      background: "linear-gradient(135deg, #16a34a 0%, #15803d 100%)",
+                      color: "#fff", border: "none", fontWeight: 800, fontSize: "0.82rem",
+                      cursor: uploadingVideo ? "not-allowed" : "pointer",
+                      boxShadow: "0 3px 10px rgba(22,163,74,0.28)",
+                    }}
+                  >
+                    {uploadingVideo ? "Importando..." : "📥 Puxar Último dos Downloads"}
+                  </button>
+                  <label style={{
+                    display: "inline-flex", alignItems: "center", gap: "8px",
+                    padding: "9px 16px", borderRadius: "10px", background: "#334155",
+                    color: "#fff", fontWeight: 700, fontSize: "0.82rem", cursor: uploadingVideo ? "not-allowed" : "pointer"
+                  }}>
+                    <Video size={15} />
+                    {uploadingVideo ? "Enviando arquivo..." : "Escolher Arquivo de Vídeo"}
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,video/*"
+                      onChange={handleFileUpload}
+                      disabled={uploadingVideo}
+                      style={{ display: "none" }}
+                    />
+                  </label>
+                </div>
               </div>
+
+              {/* Opção 4: Criar vídeo com slides das fotos do anúncio usando invideo */}
+              <InvideoSlidesCard
+                productName={selectedProduct.productName}
+                initialImageUrl={selectedProduct.imageUrl}
+                shopeeUrl={
+                  desktopShopeeUrl ||
+                  (selectedProduct.shopId && selectedProduct.itemId
+                    ? `https://shopee.com.br/product/${selectedProduct.shopId}/${selectedProduct.itemId}`
+                    : selectedProduct.offerLink || selectedProduct.productLink)
+                }
+                productId={selectedProduct.productId}
+                aspectRatio="9:16"
+                onVideoGenerated={(videoUrl, meta) => {
+                  setSellerVideoUrl(videoUrl);
+                  setAvailableVideos((prev) => [
+                    {
+                      url: videoUrl,
+                      title: `🎞️ Slideshow invideo (${meta?.slideCount || 3} fotos · ${meta?.durationSeconds || 8}s)`,
+                      type: "invideo",
+                    },
+                    ...prev.filter((v) => v.url !== videoUrl),
+                  ]);
+                }}
+              />
 
               {/* Botões de Navegação */}
               <div style={{ display: "flex", gap: "10px", marginTop: "0.5rem" }}>
@@ -1482,11 +2115,43 @@ export function DarkVideoPipeline() {
                     }}
                   />
                   
-                  {/* Player de Prévia da Narração Gemini */}
+                  {/* Controles de Voz Humana Brasileira + Regravar Prévia após edição */}
+                  <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <select
+                      value={voiceId}
+                      onChange={(e) => setVoiceId(e.target.value)}
+                      style={{ flex: "1 1 200px", padding: "8px 10px", borderRadius: "9px", border: "1px solid #cbd5e1", fontSize: "0.82rem", fontWeight: 700, color: "#0f172a", background: "#fff" }}
+                    >
+                      {VOICE_OPTIONS.map((v) => (
+                        <option key={v.id} value={v.id}>{v.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleRegenerateAudio}
+                      disabled={generatingAudio || !scriptText.trim()}
+                      style={{
+                        display: "inline-flex", alignItems: "center", gap: "6px",
+                        padding: "8px 12px", borderRadius: "9px", border: "none",
+                        background: generatingAudio ? "#94a3b8" : "#0f172a",
+                        color: "#fff", fontWeight: 800, fontSize: "0.8rem",
+                        cursor: generatingAudio ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      <RefreshCw size={13} className={generatingAudio ? "animate-spin" : ""} />
+                      {generatingAudio ? "Regravando..." : "🎧 Regravar prévia com texto editado"}
+                    </button>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8rem", fontWeight: 700, color: "#334155", cursor: "pointer" }}>
+                      <input type="checkbox" checked={withMusic} onChange={(e) => setWithMusic(e.target.checked)} style={{ accentColor: "#FF5722" }} />
+                      🎵 Trilha Lo-Fi
+                    </label>
+                  </div>
+
+                  {/* Player de Prévia da Narração Gemini 3.8 TTS */}
                   {narrationAudioUrl && (
                     <div style={{ marginTop: "10px", background: "#f1f5f9", padding: "10px 14px", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
                       <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span>🎧 Ouvir Narração Sintetizada pela API do Gemini:</span>
+                        <span>🎧 Ouvir Narração Humana Brasileira (Gemini 3.8 TTS):</span>
                       </div>
                       <audio src={narrationAudioUrl} controls style={{ width: "100%", height: "36px" }} />
                     </div>
@@ -1587,6 +2252,68 @@ export function DarkVideoPipeline() {
                   </div>
                 </div>
               )}
+
+              {/* Tags SEO para YouTube Studio, TikTok e Kwai (Passo 3) */}
+              {effectiveVideoTags.length > 0 && (
+                <div style={{ marginTop: "1.25rem", background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: "14px", padding: "14px 18px" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <Tag size={16} color="#ea580c" />
+                      <strong style={{ fontSize: "0.88rem", color: "#9a3412" }}>
+                        Tags de Busca do Vídeo ({effectiveVideoTags.length} • {tagsAsCommaString.length}/500 caracteres YouTube)
+                      </strong>
+                    </div>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={handleCopyTags}
+                        style={{
+                          background: copiedTags ? "#16a34a" : "#FF5722",
+                          color: "#fff", border: "none", borderRadius: "8px", padding: "6px 12px",
+                          fontSize: "0.75rem", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer"
+                        }}
+                      >
+                        {copiedTags ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedTags ? "Tags Copiadas!" : "Copiar Tags (YouTube Studio)"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyHashtags}
+                        style={{
+                          background: copiedHashtags ? "#dcfce7" : "#fff",
+                          color: copiedHashtags ? "#166534" : "#9a3412", border: "1px solid #fdba74", borderRadius: "8px", padding: "6px 10px",
+                          fontSize: "0.75rem", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer"
+                        }}
+                      >
+                        {copiedHashtags ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedHashtags ? "Copiadas!" : "Copiar #Hashtags"}
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {effectiveVideoTags.map((tag, idx) => (
+                      <span
+                        key={`${tag}-${idx}`}
+                        style={{
+                          display: "inline-flex", alignItems: "center", gap: "5px",
+                          background: "#fff", color: "#c2410c", border: "1px solid #fdba74",
+                          padding: "4px 10px", borderRadius: "999px", fontSize: "0.76rem", fontWeight: 700,
+                        }}
+                      >
+                        {tag}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTag(tag)}
+                          title="Remover tag"
+                          style={{ background: "none", border: "none", color: "#ea580c", cursor: "pointer", padding: 0, fontWeight: 900, lineHeight: 1 }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1642,6 +2369,11 @@ export function DarkVideoPipeline() {
                   <div style={{ display: "inline-block", background: "#dcfce7", color: "#15803d", padding: "4px 12px", borderRadius: "6px", fontSize: "0.78rem", fontWeight: 800 }}>
                     🎉 VÍDEO PRONTO PARA POSTAR!
                   </div>
+                  {finalCloudPublished && (
+                    <div style={{ marginTop: "8px", background: "rgba(37,99,235,0.22)", border: "1px solid #60a5fa", color: "#bfdbfe", padding: "5px 10px", borderRadius: "8px", fontSize: "0.74rem", fontWeight: 800 }}>
+                      ☁️ Já liberado na Biblioteca do Site Principal para baixar!
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div style={{ padding: "4rem 1rem" }}>
@@ -1729,6 +2461,49 @@ export function DarkVideoPipeline() {
                           {copiedTitleIndex === 0 ? <Check size={14} /> : <Copy size={14} />}
                         </button>
                       )}
+                      <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "10px", padding: "9px 11px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                        <div style={{ fontSize: "0.74rem", fontWeight: 800, color: "#1e3a8a" }}>
+                          📣 Pronto para Promoções do YouTube Studio (Visitas ao Site):
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(effectivePromoCopy.promoAdTitle);
+                            setCopiedPromoTitle(true);
+                            setTimeout(() => setCopiedPromoTitle(false), 2200);
+                          }}
+                          style={{
+                            padding: "7px 10px", borderRadius: "7px", border: "1px solid #93c5fd",
+                            background: copiedPromoTitle ? "#dbeafe" : "#fff", color: "#1d4ed8",
+                            fontWeight: 800, fontSize: "0.75rem", cursor: "pointer",
+                            display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", textAlign: "left"
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            🎯 Título Curto: {effectivePromoCopy.promoAdTitle}
+                          </span>
+                          {copiedPromoTitle ? <Check size={13} /> : <Copy size={13} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(effectivePromoCopy.promoAdText);
+                            setCopiedPromoText(true);
+                            setTimeout(() => setCopiedPromoText(false), 2200);
+                          }}
+                          style={{
+                            padding: "7px 10px", borderRadius: "7px", border: "1px solid #93c5fd",
+                            background: copiedPromoText ? "#dbeafe" : "#fff", color: "#1e40af",
+                            fontWeight: 700, fontSize: "0.73rem", cursor: "pointer",
+                            display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", textAlign: "left"
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            💬 Texto Anúncio: {effectivePromoCopy.promoAdText}
+                          </span>
+                          {copiedPromoText ? <Check size={13} /> : <Copy size={13} />}
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={handleCopyCaption}
@@ -1742,6 +2517,84 @@ export function DarkVideoPipeline() {
                         <span>📱 Copiar Legenda Completa c/ Hashtags</span>
                         {copiedCaption ? <Check size={14} /> : <Copy size={14} />}
                       </button>
+
+                      {/* Tags do Vídeo prontas para YouTube Studio, TikTok e Kwai */}
+                      {effectiveVideoTags.length > 0 && (
+                        <div style={{ marginTop: "4px", background: "#fff", border: "1px solid #fed7aa", borderRadius: "10px", padding: "10px 12px" }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+                            <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#9a3412", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                              <Tag size={13} /> Tags do Vídeo ({effectiveVideoTags.length} • {tagsAsCommaString.length}/500 chars)
+                            </span>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={handleCopyTags}
+                                style={{
+                                  padding: "5px 10px", borderRadius: "7px", border: "none",
+                                  background: copiedTags ? "#16a34a" : "#FF5722", color: "#fff",
+                                  fontWeight: 800, fontSize: "0.74rem", cursor: "pointer",
+                                  display: "inline-flex", alignItems: "center", gap: "4px"
+                                }}
+                              >
+                                {copiedTags ? <Check size={12} /> : <Copy size={12} />}
+                                {copiedTags ? "Tags Copiadas!" : "Copiar Tags (YouTube)"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCopyHashtags}
+                                style={{
+                                  padding: "5px 9px", borderRadius: "7px", border: "1px solid #cbd5e1",
+                                  background: copiedHashtags ? "#dcfce7" : "#f8fafc", color: copiedHashtags ? "#166534" : "#334155",
+                                  fontWeight: 800, fontSize: "0.74rem", cursor: "pointer",
+                                  display: "inline-flex", alignItems: "center", gap: "4px"
+                                }}
+                              >
+                                {copiedHashtags ? <Check size={12} /> : <Copy size={12} />}
+                                {copiedHashtags ? "Copiadas!" : "# Hashtags"}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", marginBottom: "8px" }}>
+                            {effectiveVideoTags.map((tag, idx) => (
+                              <span
+                                key={`${tag}-${idx}`}
+                                style={{
+                                  display: "inline-flex", alignItems: "center", gap: "4px",
+                                  background: "#fff7ed", color: "#c2410c", border: "1px solid #fdba74",
+                                  padding: "3px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 700,
+                                }}
+                              >
+                                {tag}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTag(tag)}
+                                  title="Remover tag"
+                                  style={{ background: "none", border: "none", color: "#ea580c", cursor: "pointer", padding: 0, fontWeight: 900, lineHeight: 1 }}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+
+                          <form onSubmit={handleAddCustomTag} style={{ display: "flex", gap: "6px" }}>
+                            <input
+                              type="text"
+                              value={newTagInput}
+                              onChange={(e) => setNewTagInput(e.target.value)}
+                              placeholder="Adicionar tag extra (ex: presente criativo)..."
+                              style={{ flex: 1, padding: "5px 9px", borderRadius: "7px", border: "1px solid #e2e8f0", fontSize: "0.74rem" }}
+                            />
+                            <button
+                              type="submit"
+                              style={{ padding: "5px 10px", borderRadius: "7px", border: "none", background: "#0f172a", color: "#fff", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                            >
+                              + Tag
+                            </button>
+                          </form>
+                        </div>
+                      )}
                     </div>
                   </div>
 

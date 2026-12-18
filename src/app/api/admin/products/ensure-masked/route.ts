@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { slugify } from "@/lib/shopee";
+import { generateShortLink, getProductOfferById, slugify } from "@/lib/shopee";
+import { DEFAULT_SITE_URL } from "@/lib/youtubeVideoConfig";
+import { buildDirectMaskedProductUrl } from "@/lib/goRedirectResolver";
+
+const NUMERIC_ID_RE = /^\d{5,20}$/;
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json();
     const {
@@ -13,7 +21,7 @@ export async function POST(req: NextRequest) {
       productLink,
       itemId,
       shopId,
-      siteUrl = "https://achadinhosdodia.com.br",
+      siteUrl = DEFAULT_SITE_URL,
     } = body;
 
     if (!productName || !productName.trim()) {
@@ -21,8 +29,28 @@ export async function POST(req: NextRequest) {
     }
 
     const name = productName.trim();
-    const cleanItemId = itemId ? String(itemId) : null;
-    const targetAffiliateLink = affiliateLink || productLink || "";
+    const cleanItemId = itemId && NUMERIC_ID_RE.test(String(itemId).trim()) ? String(itemId).trim() : null;
+    const cleanShopId = shopId && NUMERIC_ID_RE.test(String(shopId).trim()) ? String(shopId).trim() : null;
+    let targetAffiliateLink = (affiliateLink || productLink || "").trim();
+
+    // Garante link direto oficial do produto (nunca URL de busca) quando temos itemId/shopId
+    if ((!targetAffiliateLink || targetAffiliateLink.includes("shopee.com.br/search")) && cleanItemId) {
+      try {
+        const offer = await getProductOfferById(cleanItemId);
+        if (offer?.offerLink || offer?.productLink) {
+          targetAffiliateLink = offer.offerLink || offer.productLink;
+        }
+      } catch {}
+    }
+
+    if ((!targetAffiliateLink || targetAffiliateLink.includes("shopee.com.br/search")) && cleanShopId && cleanItemId) {
+      const directUrl = `https://shopee.com.br/product/${cleanShopId}/${cleanItemId}`;
+      try {
+        targetAffiliateLink = (await generateShortLink(directUrl)) || directUrl;
+      } catch {
+        targetAffiliateLink = directUrl;
+      }
+    }
 
     // 1. Procurar produto existente
     let existing = null;
@@ -45,25 +73,45 @@ export async function POST(req: NextRequest) {
 
     // Se já existe no banco
     if (existing) {
-      // Se não tinha affiliateLink e agora tem, atualiza
-      if (targetAffiliateLink && (!existing.affiliateLink || existing.affiliateLink.includes("shopee.com.br/search"))) {
+      const updateData: Record<string, unknown> = {};
+      if (
+        targetAffiliateLink &&
+        !targetAffiliateLink.includes("shopee.com.br/search") &&
+        (!existing.affiliateLink || existing.affiliateLink.includes("shopee.com.br/search"))
+      ) {
+        updateData.affiliateLink = targetAffiliateLink;
+      }
+      if (cleanItemId && !existing.itemId) updateData.itemId = cleanItemId;
+      if (cleanShopId && !existing.shopId) updateData.shopId = cleanShopId;
+
+      if (Object.keys(updateData).length > 0) {
         await prisma.product.update({
           where: { id: existing.id },
-          data: { affiliateLink: targetAffiliateLink },
-        });
+          data: updateData,
+        }).catch(() => {});
       }
 
-      const maskedUrl = `${siteUrl.replace(/\/$/, "")}/go/${existing.slug}`;
+      const resolvedItemId = existing.itemId || cleanItemId;
+      const resolvedShopId = existing.shopId || cleanShopId;
+      const maskedUrl = buildDirectMaskedProductUrl({
+        siteUrl,
+        slug: existing.slug,
+        itemId: resolvedItemId,
+        shopId: resolvedShopId,
+      });
+
       return NextResponse.json({
         success: true,
         slug: existing.slug,
         maskedUrl,
+        directAffiliateLink: targetAffiliateLink || existing.affiliateLink,
         productId: existing.id,
         isNew: false,
       });
     }
 
-    // 2. Se não existe, criar no banco com slug limpo e único
+    // 2. Se não existe, criar no banco com slug limpo embutindo -i<itemId>
+    // Assim /go/<slug> abre o produto exato em produção na Vercel mesmo antes do próximo deploy!
     const defaultCategory =
       (await prisma.category.findFirst({ where: { slug: "casa---eletro" } })) ||
       (await prisma.category.findFirst({ where: { slug: "eletrodomesticos" } })) ||
@@ -73,19 +121,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Nenhuma categoria cadastrada" }, { status: 500 });
     }
 
-    const baseSlug = slugify(name, 35) || "produto";
-    const uniqueSuffix = Math.random().toString(36).substring(2, 6);
-    let finalSlug = `${baseSlug}-${uniqueSuffix}`;
+    const baseSlug = slugify(name, 34) || "produto";
+    const suffix = cleanItemId ? `i${cleanItemId}` : Math.random().toString(36).substring(2, 6);
+    let finalSlug = `${baseSlug}-${suffix}`;
 
-    // Garantir unicidade do slug
     const slugCollision = await prisma.product.findUnique({ where: { slug: finalSlug } });
     if (slugCollision) {
-      finalSlug = `${baseSlug}-${Date.now().toString(36)}`;
+      finalSlug = cleanItemId ? `${baseSlug}-${Date.now().toString(36)}-i${cleanItemId}` : `${baseSlug}-${Date.now().toString(36)}`;
     }
 
     const finalAffiliateLink =
       targetAffiliateLink ||
-      `https://shopee.com.br/search?keyword=${encodeURIComponent(name)}`;
+      (cleanShopId && cleanItemId
+        ? `https://shopee.com.br/product/${cleanShopId}/${cleanItemId}`
+        : `https://shopee.com.br/search?keyword=${encodeURIComponent(name)}`);
 
     const newProduct = await prisma.product.create({
       data: {
@@ -97,16 +146,22 @@ export async function POST(req: NextRequest) {
         imageUrl: imageUrl || "",
         categoryId: defaultCategory.id,
         itemId: cleanItemId,
-        shopId: shopId ? String(shopId) : null,
+        shopId: cleanShopId,
       },
     });
 
-    const maskedUrl = `${siteUrl.replace(/\/$/, "")}/go/${newProduct.slug}`;
+    const maskedUrl = buildDirectMaskedProductUrl({
+      siteUrl,
+      slug: newProduct.slug,
+      itemId: newProduct.itemId,
+      shopId: newProduct.shopId,
+    });
 
     return NextResponse.json({
       success: true,
       slug: newProduct.slug,
       maskedUrl,
+      directAffiliateLink: newProduct.affiliateLink,
       productId: newProduct.id,
       isNew: true,
     });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
 
@@ -8,6 +9,8 @@ import { join } from "path";
  * para compor o vídeo dark vertical ou horizontal com narração Gemini AI.
  */
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;

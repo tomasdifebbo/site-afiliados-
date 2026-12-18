@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { spawn, execSync } from "child_process";
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "fs";
@@ -105,6 +106,8 @@ function runQualityAudit(videoFilePath: string) {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   let tmpJsonPath = "";
   try {
     const body = await req.json().catch(() => ({}));
@@ -206,7 +209,7 @@ export async function POST(req: NextRequest) {
           discountRate: item.price ? 25 : undefined,
         },
         canal: "Achadinhos do Dia",
-        siteUrl: "https://achadinhosdodia.com.br",
+        siteUrl: "https://achadinhos-do-dia-seven.vercel.app",
         withAudio: true,
       }),
       "utf-8"

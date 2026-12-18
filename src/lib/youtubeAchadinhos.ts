@@ -131,12 +131,19 @@ export async function searchYouTubeAchadinhos(
         });
       }
 
-      // Prateleira de Shorts
-      for (const sh of item.reelShelfRenderer?.items || []) {
+      // Prateleira de Shorts (layout clássico reelShelfRenderer e novo gridShelfViewModel)
+      const shortShelfItems = [
+        ...(item.reelShelfRenderer?.items || []),
+        ...(item.gridShelfViewModel?.contents || []),
+      ];
+      for (const sh of shortShelfItems) {
         const r = sh.reelItemRenderer;
         const lv = sh.shortsLockupViewModel;
-        const id = r?.videoId || lv?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId;
-        if (!id) continue;
+        const id =
+          r?.videoId ||
+          lv?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+          lv?.entityId?.replace(/^shorts-shelf-item-/, "");
+        if (!id || !/^[a-zA-Z0-9_-]{11}$/.test(id)) continue;
         push({
           videoId: id,
           title: textOf(r?.headline) || lv?.overlayMetadata?.primaryText?.content || "Short",
@@ -181,7 +188,7 @@ export function extractYouTubeId(urlOrId: string): string | null {
 // 3. Extração de menções da Shopee na descrição
 // ---------------------------------------------------------------------------
 
-const SHOPEE_LINK_RE = /https?:\/\/(?:s\.shopee\.com\.br|shope\.ee|(?:www\.)?shopee\.com\.br)\/[^\s)\]}>"']+/gi;
+const SHOPEE_LINK_RE = /https?:\/\/(?:s\.shopee\.com\.br|br\.shp\.ee|shp\.ee|shope\.ee|(?:www\.)?shopee\.com\.br)\/[^\s)\]}>"']+/gi;
 
 const NOISE_RE =
   /inscrev|canal|grupo|telegram|whatsapp|instagram|tiktok|cupom|cupons|links? de todos|link(s)? d(os|as) produtos|ofertas e|comunidade|parceria|siga|segue|contato|e-?mail|aviso|afiliad|comiss/i;
@@ -323,7 +330,11 @@ export async function identifyProductsInVideo(
   };
 
   const mentions = extractShopeeMentions(info.description, merged.title).slice(0, maxProductsPerVideo);
-  const found = await mapLimit(mentions, 4, (m) => identifyMention(m, merged));
+  const found = await mapLimit(mentions, 2, async (m) => {
+    const res = await identifyMention(m, merged);
+    await new Promise((r) => setTimeout(r, 80));
+    return res;
+  });
 
   // Remove duplicados (mesmo produto com 2 links)
   const seen = new Set<string>();
@@ -361,11 +372,14 @@ export async function getYouTubeAchadinhos(options: {
 
   // Busca um pouco mais de vídeos, pois alguns não têm links da Shopee
   const videos = await searchYouTubeAchadinhos(query, maxVideos * 2, recent);
-  const results = await mapLimit(videos, 3, (v) =>
-    identifyProductsInVideo(v).catch(() => ({ ...v, mentions: 0, products: [] as IdentifiedProduct[] }))
+  const results = await mapLimit(videos, 2, (v) =>
+    identifyProductsInVideo(v, 10).catch(() => ({ ...v, mentions: 0, products: [] as IdentifiedProduct[] }))
   );
 
   const withProducts = results.filter((r) => r.products.length > 0).slice(0, maxVideos);
-  resultCache.set(key, { at: Date.now(), data: withProducts });
+  // Nunca faz cache de lista vazia para não travar a tela por 30 min após falha transitória
+  if (withProducts.length > 0) {
+    resultCache.set(key, { at: Date.now(), data: withProducts });
+  }
   return withProducts;
 }

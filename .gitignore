@@ -54,3 +54,16 @@ models/
 
 .vercel
 .env*
+
+# shopee extractor persistent login profile
+.shopee-browser-profile/
+
+# local generated media & temp frames
+.tmp_shorts_frames_*/
+*.mp4
+/public/audio/*.wav
+/public/videos/
+/public/uploads/
+
+# local radar desktop app
+radar-achadinhos/

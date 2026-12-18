@@ -2,8 +2,14 @@ node_modules
 .next
 models
 public/videos/*.mp4
+public/videos/*.kit.json
 public/videos/dark/*.mp4
+public/videos/dark/*.kit.json
+public/uploads/videos
 public/audio/*.wav
+prisma/backups
+*.mp4
 scratch
 .tmp*
 .git
+radar-achadinhos

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import {
   extractYouTubeId,
   getYouTubeAchadinhos,
@@ -19,6 +20,9 @@ export const maxDuration = 60;
  * e `nodes` (lista única de produtos) no mesmo formato da busca da Shopee.
  */
 export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   const sp = req.nextUrl.searchParams;
 
   try {

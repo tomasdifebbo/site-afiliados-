@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { spawn } from "child_process";
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "fs";
 import { join } from "path";
 import { generateProductScriptWithGemini } from "@/lib/geminiScriptGenerator";
+import { buildCloudVideoKey, buildShortsPostingKit, type CloudPublicationInfo } from "@/lib/videoPostingKit";
+import { writeVideoSidecar } from "@/lib/videoSidecarStore";
+import { isCloudVideoStorageConfigured, publishVideoToCloud } from "@/lib/cloudVideoStorage";
 
 /**
  * 🎬 ESTÚDIO DE CRIAÇÃO DIRETA DE VÍDEOS (YouTube Shorts, TikTok, Kwai)
@@ -14,6 +18,8 @@ import { generateProductScriptWithGemini } from "@/lib/geminiScriptGenerator";
  * 4. Voz Neural e Overlays de Preço e CTA
  */
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   let tmpJsonPath = "";
   try {
     const body = await req.json();
@@ -28,6 +34,16 @@ export async function POST(req: NextRequest) {
       categoryName,
       sales,
       discountRate,
+      voiceId,
+      withMusic = true,
+      viralTitles,
+      pinnedComment,
+      tags,
+      hashtags,
+      hookLabel,
+      promoAdTitle,
+      promoAdText,
+      isFlashDeal,
     } = body;
 
     if (!productName) {
@@ -37,6 +53,13 @@ export async function POST(req: NextRequest) {
     // 1. Gera ou usa Roteiro e Legenda do Gemini
     let script = scriptText;
     let caption = captionText;
+    let resolvedViralTitles: string[] | undefined = Array.isArray(viralTitles) ? viralTitles : undefined;
+    let resolvedPinnedComment: string | undefined = typeof pinnedComment === "string" ? pinnedComment : undefined;
+    let resolvedTags: string[] | undefined = Array.isArray(tags) ? tags : undefined;
+    let resolvedHashtags: string[] | undefined = Array.isArray(hashtags) ? hashtags : undefined;
+    let resolvedHookLabel: string | undefined = typeof hookLabel === "string" && hookLabel.trim() ? hookLabel.trim() : undefined;
+    let resolvedPromoAdTitle: string | undefined = typeof promoAdTitle === "string" && promoAdTitle.trim() ? promoAdTitle.trim() : undefined;
+    let resolvedPromoAdText: string | undefined = typeof promoAdText === "string" && promoAdText.trim() ? promoAdText.trim() : undefined;
     let shortName = productName
       .replace(/^(kit \d+x?|par de|jogo de|mini|super)\s+/i, "")
       .split(/[-,|]/)[0]
@@ -48,11 +71,34 @@ export async function POST(req: NextRequest) {
         name: productName,
         price: price ? Number(price) : null,
         categoryName: categoryName || "Achadinhos",
+        maskedUrl: affiliateLink || null,
+        isFlashDeal: Boolean(isFlashDeal),
       });
-      script = generated.script;
-      caption = generated.caption;
+      script = script || generated.script;
+      caption = caption || generated.caption;
       shortName = generated.shortName;
+      resolvedViralTitles = resolvedViralTitles || generated.viralTitles;
+      resolvedPinnedComment = resolvedPinnedComment || generated.pinnedComment;
+      resolvedTags = resolvedTags || generated.tags;
+      resolvedHashtags = resolvedHashtags || generated.hashtags;
+      resolvedHookLabel = resolvedHookLabel || generated.hookLabel;
+      resolvedPromoAdTitle = resolvedPromoAdTitle || generated.promoAdTitle;
+      resolvedPromoAdText = resolvedPromoAdText || generated.promoAdText;
     }
+
+    const postingKit = buildShortsPostingKit({
+      productName,
+      categoryName: categoryName || "Mais Vendidos",
+      affiliateLink,
+      captionText: caption,
+      scriptText: script,
+      pinnedComment: resolvedPinnedComment,
+      viralTitles: resolvedViralTitles,
+      promoAdTitle: resolvedPromoAdTitle,
+      promoAdText: resolvedPromoAdText,
+      tags: resolvedTags,
+      hashtags: resolvedHashtags,
+    });
 
     // 2. Cria registro no banco de dados
     const item = await prisma.darkVideo.create({
@@ -97,13 +143,17 @@ export async function POST(req: NextRequest) {
           imageUrl: imageUrl || "",
           sellerVideoUrl: sellerVideoUrl || undefined,
           scriptText: script,
+          hookLabel: resolvedHookLabel,
+          isFlashDeal: Boolean(isFlashDeal),
           ratingStar: 4.9,
           sales: sales || 2400,
           discountRate: discountRate || (price ? 30 : undefined),
         },
         canal: "Achadinhos do Dia",
-        siteUrl: "https://achadinhosdodia.com.br",
+        siteUrl: "https://achadinhos-do-dia-seven.vercel.app",
         withAudio: true,
+        withMusic: Boolean(withMusic),
+        voiceId: voiceId || undefined,
       }),
       "utf-8"
     );
@@ -134,14 +184,47 @@ export async function POST(req: NextRequest) {
       });
     });
 
-    // 6. Atualiza o status para aprovado com o link do vídeo final
+    // 6. Salva gabarito local + envia automaticamente para a Biblioteca do Site Principal (Vercel Blob)
     const finalVideoUrl = `/videos/dark/${outFileName}`;
+    let cloud: CloudPublicationInfo | null = null;
+
+    if (isCloudVideoStorageConfigured()) {
+      try {
+        const libId = `dark:${outFileName}`;
+        const cloudKey = buildCloudVideoKey(libId);
+        if (cloudKey) {
+          cloud = await publishVideoToCloud({
+            cloudKey,
+            id: libId,
+            format: "9:16",
+            filename: outFileName,
+            title: postingKit.title || productName,
+            createdAt: new Date().toISOString(),
+            videoFilePath: outFilePath,
+            thumbnailExternalUrl: imageUrl || null,
+            postingKit,
+          });
+        }
+      } catch (cloudErr: any) {
+        console.warn("[render-studio] Aviso ao publicar na nuvem (salvo localmente):", cloudErr?.message);
+      }
+    }
+
+    writeVideoSidecar(outFilePath, {
+      format: "9:16",
+      filename: outFileName,
+      title: postingKit.title || productName,
+      postingKit,
+      cloud,
+    });
+
     const updated = await prisma.darkVideo.update({
       where: { id: item.id },
       data: {
         status: "aprovado",
         videoUrl: finalVideoUrl,
         durationSeconds: 15.0,
+        qualityAudit: JSON.stringify({ postingKit, cloud }),
       },
     });
 
@@ -151,6 +234,9 @@ export async function POST(req: NextRequest) {
       item: updated,
       scriptText: script,
       captionText: caption,
+      postingKit,
+      cloudPublished: Boolean(cloud),
+      cloudDownloadUrl: cloud?.downloadUrl || null,
     });
   } catch (error: any) {
     console.error("Erro no Studio de Vídeos:", error);

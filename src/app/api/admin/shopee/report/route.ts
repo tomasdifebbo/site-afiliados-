@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getConversionReport } from "@/lib/shopee";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   try {
     const { searchParams } = new URL(req.url);
     const daysParam = parseInt(searchParams.get("days") || "30", 10);
@@ -47,7 +51,7 @@ export async function GET(req: NextRequest) {
           productId: "desc",
         },
       },
-      take: 5,
+      take: 10,
     });
 
     // Enriquecer os top produtos clicados com nome e imagem

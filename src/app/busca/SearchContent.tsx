@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
-import { ShoppingBag, Star, Loader2, ExternalLink, ChevronDown, CheckCircle2 } from "lucide-react";
+import { ShoppingBag, Star, Loader2, ExternalLink, ChevronDown, CheckCircle2, Flame } from "lucide-react";
 import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
 import PriceCompare from "@/components/PriceCompare";
 import { detectProductCondition } from "@/lib/productCondition";
@@ -59,8 +59,26 @@ export default function SearchContent() {
   const [groupFilter, setGroupFilter] = useState<"all" | "main" | "accessory">("all");
   const [hideModifiedOrUsed, setHideModifiedOrUsed] = useState(false);
   const [sortBy, setSortBy] = useState<"relevance" | "price_asc" | "sales">("relevance");
+  const [trendingTerms, setTrendingTerms] = useState<string[]>([]);
 
   const observerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/shopee/trending-searches?limit=16")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.terms)) return;
+        const list = data.terms
+          .map((t: { term?: string }) => t?.term)
+          .filter((t: unknown): t is string => typeof t === "string" && t.length > 0);
+        if (list.length > 0) setTrendingTerms(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 1. Busca inicial da página 1 ao pesquisar ou mudar a busca
   useEffect(() => {
@@ -156,7 +174,7 @@ export default function SearchContent() {
       <div className="container">
         {/* Barra de Busca Topo */}
         <div style={{ marginBottom: "2rem" }}>
-          <ShopeeSearchBar initialQuery={q} />
+          <ShopeeSearchBar initialQuery={q} trendingTerms={trendingTerms.slice(0, 7)} />
         </div>
 
         {/* Cabeçalho de Resultados */}
@@ -180,6 +198,49 @@ export default function SearchContent() {
             </div>
           )}
         </div>
+
+        {/* Busca vazia: exibe painel de Buscas em Alta Hoje */}
+        {!loadingInitial && !q.trim() && trendingTerms.length > 0 && (
+          <div
+            style={{
+              background: "#fff",
+              borderRadius: "18px",
+              padding: "1.5rem",
+              border: "1px solid #e2e8f0",
+              boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)",
+              marginBottom: "1.5rem",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "1rem" }}>
+              <Flame size={18} color="#ee4d2d" />
+              <h2 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "#0f172a" }}>
+                Buscas em alta hoje na Shopee
+              </h2>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {trendingTerms.map((term) => (
+                <a
+                  key={term}
+                  href={`/busca?q=${encodeURIComponent(term)}`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "8px 14px",
+                    borderRadius: "999px",
+                    background: "#fff7f2",
+                    border: "1px solid rgba(255, 90, 31, 0.25)",
+                    color: "#0f172a",
+                    fontSize: "0.84rem",
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
+                >
+                  🔥 {term}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Loading Inicial */}
         {loadingInitial && (
@@ -544,6 +605,52 @@ export default function SearchContent() {
             <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", background: "#f8fafc", padding: "8px 20px", borderRadius: "100px", border: "1px solid #e2e8f0" }}>
               <CheckCircle2 size={16} style={{ color: "#10b981" }} />
               <span>Você viu todas as ofertas disponíveis para &ldquo;{q}&rdquo;!</span>
+            </div>
+          </div>
+        )}
+
+        {/* Retenção de sessão: Buscas em alta relacionadas */}
+        {!loadingInitial && q.trim() && trendingTerms.length > 0 && (
+          <div
+            style={{
+              marginTop: "2rem",
+              background: "#fff",
+              borderRadius: "18px",
+              padding: "1.25rem 1.4rem",
+              border: "1px solid #e2e8f0",
+              boxShadow: "0 2px 12px rgba(15, 23, 42, 0.04)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "7px", marginBottom: "0.85rem" }}>
+              <Flame size={17} color="#ee4d2d" />
+              <h3 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 800, color: "#0f172a" }}>
+                Quem buscou &ldquo;{q}&rdquo; também está procurando hoje
+              </h3>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {trendingTerms
+                .filter((term) => term.toLowerCase() !== q.trim().toLowerCase())
+                .slice(0, 10)
+                .map((term) => (
+                  <a
+                    key={term}
+                    href={`/busca?q=${encodeURIComponent(term)}`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      padding: "6px 13px",
+                      borderRadius: "999px",
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      color: "#334155",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      textDecoration: "none",
+                    }}
+                  >
+                    {term}
+                  </a>
+                ))}
             </div>
           </div>
         )}

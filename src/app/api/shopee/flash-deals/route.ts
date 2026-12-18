@@ -14,8 +14,10 @@ export async function GET(request: NextRequest) {
     const { searchParams } = request.nextUrl;
     const rawCat = Number(searchParams.get("categoryId") || 0);
     const categoryId = Number.isFinite(rawCat) && rawCat >= 0 ? Math.floor(rawCat) : 0;
-    const rawLimit = Number(searchParams.get("limit") || 36);
-    const limit = Math.min(48, Math.max(8, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 36));
+    const rawLimit = Number(searchParams.get("limit") || 60);
+    const limit = Math.min(200, Math.max(8, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 60));
+    const rawPage = Number(searchParams.get("page") || 1);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
     const rawSort = (searchParams.get("sort") || "popular") as FlashDealsSort;
     const sort: FlashDealsSort = ALLOWED_SORTS.has(rawSort) ? rawSort : "popular";
     const bypassCache = searchParams.get("refresh") === "1";
@@ -24,7 +26,7 @@ export async function GET(request: NextRequest) {
     const minPrice = rawMin !== null && rawMin !== "" && Number.isFinite(Number(rawMin)) ? Number(rawMin) : null;
     const maxPrice = rawMax !== null && rawMax !== "" && Number.isFinite(Number(rawMax)) ? Number(rawMax) : null;
 
-    const payload = await loadLiveFlashDeals({ categoryId, limit, sort, bypassCache });
+    const payload = await loadLiveFlashDeals({ categoryId, limit, page, sort, bypassCache });
     const filteredItems = payload.items.filter((item) => {
       if (minPrice !== null && item.price < minPrice) return false;
       if (maxPrice !== null && item.price > maxPrice) return false;

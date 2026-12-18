@@ -110,16 +110,52 @@ export function clearOfferSearchCache(): void {
   offerSearchCache.clear();
 }
 
-export async function searchProductOffers(params: SearchOffersParams): Promise<SearchOffersResult> {
+export function buildProductOfferQuery(params: {
+  keyword?: string;
+  productCatId?: number;
+  itemId?: string | number;
+  shopId?: string | number;
+  listType?: number;
+  sortType?: number;
+  page: number;
+  limit: number;
+}): { query: string; variables: Record<string, unknown> } {
+  const varDefs: string[] = [];
+  const argPairs: string[] = [];
+  const variables: Record<string, unknown> = {};
+
+  const add = (name: string, gqlType: string, value: unknown) => {
+    varDefs.push(`$${name}: ${gqlType}`);
+    argPairs.push(`${name}: $${name}`);
+    variables[name] = value;
+  };
+
+  if (params.keyword) add("keyword", "String", params.keyword);
+  if (params.productCatId !== undefined && params.productCatId !== null) add("productCatId", "Int", params.productCatId);
+  if (params.itemId !== undefined && params.itemId !== null && String(params.itemId).trim() !== "") {
+    add("itemId", "Int64", String(params.itemId));
+  }
+  if (params.shopId !== undefined && params.shopId !== null && String(params.shopId).trim() !== "") {
+    add("shopId", "Int64", String(params.shopId));
+  }
+  if (params.listType !== undefined && params.listType !== null) add("listType", "Int", params.listType);
+  if (params.sortType !== undefined && params.sortType !== null) add("sortType", "Int", params.sortType);
+  add("page", "Int", params.page);
+  add("limit", "Int", params.limit);
+
   const query = `
-    query ($keyword: String, $productCatId: Int, $itemId: Int64, $shopId: Int64, $listType: Int, $sortType: Int, $page: Int, $limit: Int) {
-      productOfferV2(keyword: $keyword, productCatId: $productCatId, itemId: $itemId, shopId: $shopId, listType: $listType, sortType: $sortType, page: $page, limit: $limit) {
+    query (${varDefs.join(", ")}) {
+      productOfferV2(${argPairs.join(", ")}) {
         nodes { ${OFFER_FIELDS} }
         pageInfo { page limit hasNextPage }
       }
     }
   `;
 
+  return { query, variables };
+}
+
+export async function searchProductOffers(params: SearchOffersParams): Promise<SearchOffersResult> {
   const kw = params.keyword?.trim() || "";
   const page = Math.max(1, params.page ?? 1);
   const limit = Math.min(50, Math.max(1, params.limit ?? 20));
@@ -143,13 +179,16 @@ export async function searchProductOffers(params: SearchOffersParams): Promise<S
   let lastError: any = null;
 
   const attempt = async (term: string, sortType?: number): Promise<SearchOffersResult> => {
-    const variables: Record<string, unknown> = { page, limit };
-    if (sortType !== undefined) variables.sortType = sortType;
-    if (term) variables.keyword = term;
-    if (params.productCatId) variables.productCatId = params.productCatId;
-    if (params.listType !== undefined) variables.listType = params.listType;
-    if (params.itemId !== undefined && params.itemId !== null) variables.itemId = String(params.itemId);
-    if (params.shopId !== undefined && params.shopId !== null) variables.shopId = String(params.shopId);
+    const { query, variables } = buildProductOfferQuery({
+      keyword: term || undefined,
+      productCatId: params.productCatId,
+      itemId: params.itemId,
+      shopId: params.shopId,
+      listType: params.listType,
+      sortType,
+      page,
+      limit,
+    });
 
     const data = await shopeeGraphQL<{ productOfferV2: SearchOffersResult }>(query, variables);
     const result = data?.productOfferV2;
@@ -236,6 +275,131 @@ export async function generateShortLink(originUrl: string): Promise<string> {
   const query = `mutation ($originUrl: String!) { generateShortLink(input: { originUrl: $originUrl }) { shortLink } }`;
   const data = await shopeeGraphQL<{ generateShortLink: { shortLink: string } }>(query, { originUrl });
   return data.generateShortLink.shortLink;
+}
+
+// ---------- Official Shopee & Shop Offers (Campaigns / Extra Commission) ----------
+
+export interface ShopeeOfficialOfferNode {
+  offerName: string;
+  offerType: number;
+  commissionRate: string;
+  imageUrl: string;
+  offerLink: string;
+  originalLink: string;
+  periodStartTime?: number;
+  periodEndTime?: number;
+}
+
+export interface ShopeeShopOfferNode {
+  shopId: number;
+  shopName: string;
+  commissionRate: string;
+  ratingStar: string;
+  shopType?: number[];
+  remainingBudget?: number;
+  sellerCommCoveRatio?: string;
+  imageUrl: string;
+  offerLink: string;
+  originalLink: string;
+  periodStartTime?: number;
+  periodEndTime?: number;
+}
+
+export interface SearchShopOffersParams {
+  keyword?: string;
+  /** 1 = Shopee Mall (Loja Oficial), 2 = Indicada (Preferred), 4 = Preferred+ */
+  shopType?: number[];
+  /** 1 = Mais recentes / destaque, 2 = Maior comissão, 3 = Mais populares */
+  sortType?: number;
+  shopId?: string | number;
+  isKeySeller?: boolean;
+  limit?: number;
+  page?: number;
+}
+
+export async function getShopeeOfficialOffers(limit = 20, page = 1): Promise<ShopeeOfficialOfferNode[]> {
+  const safeLimit = Math.min(50, Math.max(1, limit));
+  const safePage = Math.max(1, page);
+  const query = `
+    query ($limit: Int, $page: Int) {
+      shopeeOfferV2(limit: $limit, page: $page) {
+        nodes {
+          offerName
+          offerType
+          commissionRate
+          imageUrl
+          offerLink
+          originalLink
+          periodStartTime
+          periodEndTime
+        }
+      }
+    }
+  `;
+  const data = await shopeeGraphQL<{ shopeeOfferV2?: { nodes?: ShopeeOfficialOfferNode[] } }>(query, {
+    limit: safeLimit,
+    page: safePage,
+  });
+  return data?.shopeeOfferV2?.nodes ?? [];
+}
+
+export async function getShopOffers(
+  limitOrParams: number | SearchShopOffersParams = 15,
+  pageArg = 1
+): Promise<ShopeeShopOfferNode[]> {
+  const params: SearchShopOffersParams =
+    typeof limitOrParams === "number"
+      ? { limit: limitOrParams, page: pageArg }
+      : limitOrParams;
+
+  const safeLimit = Math.min(50, Math.max(1, params.limit ?? 20));
+  const safePage = Math.max(1, params.page ?? 1);
+
+  const varDefs: string[] = [];
+  const argPairs: string[] = [];
+  const variables: Record<string, unknown> = {};
+
+  const add = (name: string, gqlType: string, value: unknown) => {
+    varDefs.push(`$${name}: ${gqlType}`);
+    argPairs.push(`${name}: $${name}`);
+    variables[name] = value;
+  };
+
+  if (params.keyword?.trim()) add("keyword", "String", params.keyword.trim());
+  if (params.shopType && params.shopType.length > 0) add("shopType", "[Int!]", params.shopType);
+  if (params.sortType !== undefined && params.sortType !== null) add("sortType", "Int", params.sortType);
+  if (params.shopId !== undefined && params.shopId !== null && String(params.shopId).trim() !== "") {
+    add("shopId", "Int64", String(params.shopId));
+  }
+  if (typeof params.isKeySeller === "boolean") add("isKeySeller", "Boolean", params.isKeySeller);
+  add("limit", "Int", safeLimit);
+  add("page", "Int", safePage);
+
+  const query = `
+    query (${varDefs.join(", ")}) {
+      shopOfferV2(${argPairs.join(", ")}) {
+        nodes {
+          shopId
+          shopName
+          commissionRate
+          ratingStar
+          shopType
+          remainingBudget
+          sellerCommCoveRatio
+          imageUrl
+          offerLink
+          originalLink
+          periodStartTime
+          periodEndTime
+        }
+      }
+    }
+  `;
+  const data = await shopeeGraphQL<{ shopOfferV2?: { nodes?: ShopeeShopOfferNode[] } }>(
+    query,
+    variables
+  );
+  return data?.shopOfferV2?.nodes ?? [];
 }
 
 // ---------- Conversion Reports ----------

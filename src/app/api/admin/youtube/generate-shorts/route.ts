@@ -1,19 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { spawn } from "child_process";
 import { writeFileSync, unlinkSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
+import { DEFAULT_SITE_URL, resolveVoiceId } from "@/lib/youtubeVideoConfig";
+import { buildCloudVideoKey, buildShortsPostingKit, type CloudPublicationInfo } from "@/lib/videoPostingKit";
+import { writeVideoSidecar } from "@/lib/videoSidecarStore";
+import { isCloudVideoStorageConfigured, publishVideoToCloud } from "@/lib/cloudVideoStorage";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   let tmpInputPath = "";
   try {
     const body = await req.json();
     const {
       product: clientProduct,
       productId,
-      siteUrl = "https://achadinhosdodia.com.br",
+      siteUrl = DEFAULT_SITE_URL,
       withAudio = true,
+      withMusic = true,
+      voiceId: rawVoiceId,
+      platform = "youtube_shorts",
+      customScriptText,
     } = body;
+    const voiceId = resolveVoiceId(rawVoiceId);
 
     let product = clientProduct;
 
@@ -75,13 +87,17 @@ export async function POST(req: NextRequest) {
           originalPrice: product.originalPrice,
           imageUrl: product.imageUrl,
           sellerVideoUrl: product.sellerVideoUrl || product.videoUrl || null,
-          ratingStar: product.ratingStar || 4.9,
-          sales: product.sales || 1500,
+          ratingStar: product.ratingStar ?? null,
+          sales: product.sales ?? null,
           discount: product.discount ?? product.discountRate ?? null,
         },
         siteUrl,
         canal: "Achadinhos do Dia",
+        platform,
+        customScriptText,
         withAudio,
+        withMusic: Boolean(withMusic),
+        voiceId,
       }),
       "utf-8"
     );
@@ -110,10 +126,51 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    const postingKit = buildShortsPostingKit({
+      productName: product.name,
+      categoryName: product.categoryName || null,
+      affiliateLink: product.link || product.affiliateLink || (product.slug ? `${siteUrl}/go/${product.slug}` : siteUrl),
+      siteUrl,
+    });
+
+    let cloud: CloudPublicationInfo | null = null;
+    if (isCloudVideoStorageConfigured()) {
+      try {
+        const libId = `root:${outFileName}`;
+        const cloudKey = buildCloudVideoKey(libId);
+        if (cloudKey) {
+          cloud = await publishVideoToCloud({
+            cloudKey,
+            id: libId,
+            format: "9:16",
+            filename: outFileName,
+            title: postingKit.title,
+            createdAt: new Date().toISOString(),
+            videoFilePath: outFilePath,
+            thumbnailExternalUrl: product.imageUrl || null,
+            postingKit,
+          });
+        }
+      } catch (cloudErr: any) {
+        console.warn("[generate-shorts] Aviso ao publicar na nuvem (salvo localmente):", cloudErr?.message);
+      }
+    }
+
+    writeVideoSidecar(outFilePath, {
+      format: "9:16",
+      filename: outFileName,
+      title: postingKit.title,
+      postingKit,
+      cloud,
+    });
+
     return NextResponse.json({
       success: true,
       videoUrl: `/videos/${outFileName}`,
       filename: outFileName,
+      postingKit,
+      cloudPublished: Boolean(cloud),
+      cloudDownloadUrl: cloud?.downloadUrl || null,
       product: {
         name: product.name,
         price: product.price,

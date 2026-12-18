@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   fetchShopeeFlashSaleSessions,
@@ -16,6 +17,8 @@ import { extractShopeeProductVideo } from "@/lib/shopeeVideoExtractor";
  * 4. Cadastra ou atualiza no catálogo e opcionalmente adiciona direto na Esteira de Vídeos Dark
  */
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json().catch(() => ({}));
     let promotionId: string | null = body?.promotionId || null;
@@ -208,6 +211,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   const { searchParams } = new URL(req.url);
   const url = searchParams.get("url");
   const promotionId = searchParams.get("promotionId");

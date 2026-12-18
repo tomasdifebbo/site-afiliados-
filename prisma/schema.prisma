@@ -49,6 +49,10 @@ model Product {
   clicks        Click[]
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([isFeatured, createdAt])
+  @@index([sales])
 }
 
 model Post {
@@ -66,10 +70,12 @@ model Post {
 model Click {
   id        String   @id @default(cuid())
   productId String
-  product   Product  @relation(fields: [productId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   origin    String?  // e.g. "home", "category", "blog"
   device    String?  // e.g. "mobile", "desktop"
   timestamp DateTime @default(now())
+
+  @@index([productId, timestamp])
 }
 
 model DarkVideo {
@@ -90,4 +96,6 @@ model DarkVideo {
   notes           String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+
+  @@index([status, createdAt])
 }

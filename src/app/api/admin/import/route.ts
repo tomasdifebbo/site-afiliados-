@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -12,6 +13,8 @@ export async function OPTIONS() {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const { products, categorySlug } = await req.json();
 
@@ -133,7 +136,9 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const AFFILIATE_ID = "an_18370270013";
     const categories = await prisma.category.findMany();
@@ -166,6 +171,8 @@ export async function GET() {
 }
 
 export async function DELETE(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const categorySlug = req.nextUrl.searchParams.get("categorySlug");
     const productId = req.nextUrl.searchParams.get("productId");

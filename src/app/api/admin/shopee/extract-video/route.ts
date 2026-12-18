@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { extractShopeeProductVideo } from "@/lib/shopeeVideoExtractor";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json();
     const { url, darkVideoId, productId } = body;
@@ -98,9 +102,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          hasVideo: extraction.hasVideo ?? false,
+          requiresLogin: Boolean(extraction.requiresLogin),
+          desktopUrl: extraction.desktopUrl || null,
+          allImages: extraction.allImages || [],
           error: extraction.error || "Não foi possível extrair o vídeo do vendedor.",
         },
-        { status: 404 }
+        { status: 200 }
       );
     }
 
@@ -127,8 +135,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      hasVideo: extraction.hasVideo ?? true,
+      downloadedLocally: Boolean(extraction.downloadedLocally),
       videoUrl: extraction.videoUrl,
+      remoteVideoUrl: extraction.remoteVideoUrl || null,
+      sizeBytes: extraction.sizeBytes ?? null,
       allVideos: extraction.allVideos || [{ url: extraction.videoUrl, title: "Vídeo Shopee", type: "gallery" }],
+      allImages: extraction.allImages || [],
       duration: extraction.duration,
       title: extraction.title,
       shopId: extraction.shopId,

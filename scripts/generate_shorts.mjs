@@ -5,16 +5,35 @@
 
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import sharp from 'sharp';
-import { execSync, spawn } from 'child_process';
+import { execSync, spawn, spawnSync } from 'child_process';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'fs';
-import { join, resolve } from 'path';
+import { join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
 import { findBackgroundMusic, buildAudioMixGraph } from './background_music.mjs';
+import { createHumanVoiceSession, trimSilenceAndAlignFrame, SPEECH_STYLES } from './tts_gemini_human.mjs';
+import {
+  buildShortsCutPlan,
+  buildFullScreenSegmentFilter,
+  buildOriginalMetadataArgs,
+  parseCropDetectOutput,
+} from './shorts_editor.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = resolve(__dirname, '..');
+
+function loadEnvFile(filePath) {
+  if (!existsSync(filePath)) return;
+  for (const line of readFileSync(filePath, 'utf-8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([^#=]+)=(.*)$/);
+    if (m && !process.env[m[1].trim()]) {
+      process.env[m[1].trim()] = m[2].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+}
+loadEnvFile(join(ROOT, '.env'));
+loadEnvFile(join(ROOT, '.env.local'));
 
 // ── Caminhos e Configuração ────────────────────────────────────────────────────
 const localAppData = process.env.LOCALAPPDATA || '';
@@ -88,6 +107,50 @@ const ORANGE_GRAD   = '#FF7A00';
 const WHITE         = '#FFFFFF';
 const MUTED         = '#94A3B8';
 const STAR_GOLD     = '#F59E0B';
+
+export const PLATFORM_SAFE_ZONES = {
+  youtube_shorts: {
+    id: 'youtube_shorts',
+    label: 'YouTube Shorts',
+    badgeY: 84,
+    footerStartY: 1390,
+    ctaY: 1692,
+    infoX: 72,
+    rightInset: 72,
+    maxDuration: 60,
+    ctaText: 'LINK OFICIAL NO 1º COMENTÁRIO E NO SITE',
+    endCtaButton: 'CLIQUE NO SITE OU 1º COMENTÁRIO',
+  },
+  tiktok: {
+    id: 'tiktok',
+    label: 'TikTok',
+    badgeY: 150,
+    footerStartY: 1245,
+    ctaY: 1525,
+    infoX: 64,
+    rightInset: 168,
+    maxDuration: 180,
+    ctaText: 'LINK OFICIAL NA BIO E NO SITE',
+    endCtaButton: 'CLIQUE NO LINK DA BIO OU SITE',
+  },
+  kwai: {
+    id: 'kwai',
+    label: 'Kwai',
+    badgeY: 130,
+    footerStartY: 1275,
+    ctaY: 1555,
+    infoX: 64,
+    rightInset: 152,
+    maxDuration: 60,
+    ctaText: 'LINK OFICIAL NO PERFIL E NO SITE',
+    endCtaButton: 'CLIQUE NO LINK DO PERFIL OU SITE',
+  },
+};
+
+export function resolvePlatformSafeZone(platform) {
+  const key = String(platform || 'youtube_shorts').toLowerCase().trim();
+  return PLATFORM_SAFE_ZONES[key] || PLATFORM_SAFE_ZONES.youtube_shorts;
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -381,169 +444,124 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 3) {
   return lineY;
 }
 
-export function renderShortsFrame(product, progress = 0) {
-  const canvas = createCanvas(W, H);
-  const ctx = canvas.getContext('2d');
-
-  // 1. Fundo escuro com grid elegante
-  ctx.fillStyle = BG_COLOR;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < W; x += 50) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+function drawStarShape(ctx, cx, cy, outerRadius, color = STAR_GOLD) {
+  const innerRadius = outerRadius * 0.45;
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerRadius : innerRadius;
+    const angle = (Math.PI / 5) * i - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
   }
-  for (let y = 0; y < H; y += 50) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
 
-  // 2. Badge Superior Shopee
-  const badgeY = 130;
-  const badgeH = 68;
-  const badgeW = 680;
-  const badgeX = (W - badgeW) / 2;
+function drawHookPill(ctx, label, safeZone = PLATFORM_SAFE_ZONES.youtube_shorts) {
+  const cleanLabel = String(label || 'VEJA EM AÇÃO AGORA!')
+    .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 28) || 'VEJA EM AÇÃO AGORA!';
 
-  // Sombra suave do badge
-  ctx.fillStyle = 'rgba(255, 87, 34, 0.25)';
-  roundRect(ctx, badgeX - 4, badgeY - 2, badgeW + 8, badgeH + 4, 34);
+  const pillW = Math.min(820, Math.max(460, cleanLabel.length * 22 + 90));
+  const pillH = 62;
+  const pillX = (W - pillW) / 2;
+  const pillY = safeZone.badgeY + 92;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  roundRect(ctx, pillX - 4, pillY - 4, pillW + 8, pillH + 8, 35);
   ctx.fill();
 
-  // Fundo gradiente do badge
+  ctx.fillStyle = '#EF4444';
+  roundRect(ctx, pillX, pillY, pillW, pillH, 31);
+  ctx.fill();
+
+  ctx.font = '900 27px sans-serif';
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'center';
+  ctx.fillText(cleanLabel, W / 2, pillY + 40);
+  ctx.textAlign = 'left';
+}
+
+function drawEndCtaCard(ctx, siteUrl, safeZone = PLATFORM_SAFE_ZONES.youtube_shorts) {
+  const host = String(siteUrl || 'achadinhosdodia.com.br')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .slice(0, 42);
+
+  const boxX = safeZone.infoX;
+  const boxW = W - safeZone.infoX - safeZone.rightInset;
+  const boxY = Math.max(960, safeZone.footerStartY - 240);
+  const boxH = 186;
+  const centerX = boxX + boxW / 2;
+
+  ctx.fillStyle = 'rgba(11, 12, 16, 0.92)';
+  roundRect(ctx, boxX, boxY, boxW, boxH, 24);
+  ctx.fill();
+
+  ctx.strokeStyle = ORANGE;
+  ctx.lineWidth = 4;
+  roundRect(ctx, boxX, boxY, boxW, boxH, 24);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 27px sans-serif';
+  ctx.fillStyle = WHITE;
+  ctx.fillText('GOSTOU? GARANTA O SEU AGORA!', centerX, boxY + 46);
+
   ctx.fillStyle = ORANGE;
-  roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 34);
+  roundRect(ctx, boxX + 36, boxY + 66, boxW - 72, 60, 30);
   ctx.fill();
 
-  ctx.font = '900 28px sans-serif';
+  ctx.font = '900 24px sans-serif';
   ctx.fillStyle = WHITE;
-  ctx.textAlign = 'center';
-  ctx.fillText('ACHADINHO VIRAL DA SHOPEE', W / 2, badgeY + 44);
+  ctx.fillText(safeZone.endCtaButton || 'CLIQUE NO SITE OU 1º COMENTÁRIO', centerX, boxY + 106);
+
+  ctx.font = '700 22px sans-serif';
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillText(host, centerX, boxY + 161);
   ctx.textAlign = 'left';
-
-  // 3. Card do Produto Central
-  const cardX = 80;
-  const cardY = 240;
-  const cardW = 920;
-  const cardH = 980;
-
-  // Sombra do card
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-  roundRect(ctx, cardX + 8, cardY + 12, cardW, cardH, 32);
-  ctx.fill();
-
-  // Card branco
-  ctx.fillStyle = '#FFFFFF';
-  roundRect(ctx, cardX, cardY, cardW, cardH, 32);
-  ctx.fill();
-
-  // Imagem do produto com leve zoom dinâmico (Ken Burns sutil)
-  if (product._img) {
-    ctx.save();
-    roundRect(ctx, cardX + 16, cardY + 16, cardW - 32, cardH - 32, 24);
-    ctx.clip();
-
-    // Movimento visual já no segundo zero (entrada dinâmica nos primeiros 0.8s + Ken Burns contínuo)
-    const entranceBoost = progress < 0.08 ? (1 - progress / 0.08) * 0.06 : 0;
-    const zoom = 1.0 + progress * 0.06 + entranceBoost;
-    const baseScale = Math.min((cardW - 48) / product._img.width, (cardH - 48) / product._img.height);
-    const finalScale = baseScale * zoom;
-
-    const iw = product._img.width * finalScale;
-    const ih = product._img.height * finalScale;
-    const ix = cardX + (cardW - iw) / 2;
-    const iy = cardY + (cardH - ih) / 2;
-
-    ctx.drawImage(product._img, ix, iy, iw, ih);
-    ctx.restore();
-  }
-
-  // Tag "Oferta Shopee" sobre a foto
-  ctx.fillStyle = '#FF4713';
-  roundRect(ctx, cardX + 36, cardY + 36, 190, 48, 12);
-  ctx.fill();
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillStyle = WHITE;
-  ctx.fillText('Oferta Shopee', cardX + 54, cardY + 68);
-
-  // 4. Informações do Produto (Abaixo do Card)
-  const infoX = 80;
-  let curY = 1270;
-
-  // Avaliação e Vendas
-  const rating = product.ratingStar ? product.ratingStar.toFixed(1) : '4.9';
-  const sales = product.sales || 1500;
-  const salesStr = sales >= 1000 ? `${Math.floor(sales / 1000)} mil` : `${sales}`;
-
-  ctx.font = 'bold 30px sans-serif';
-  ctx.fillStyle = STAR_GOLD;
-  ctx.fillText(`★ ${rating}`, infoX, curY);
-
-  ctx.fillStyle = MUTED;
-  ctx.fillText(` ·  mais de ${salesStr} vendas na Shopee`, infoX + 90, curY);
-  curY += 60;
-
-  // Título do Produto (2 linhas bold)
-  ctx.font = '800 46px sans-serif';
-  ctx.fillStyle = WHITE;
-  curY = wrapText(ctx, product.name || 'Achadinho Incrível', infoX, curY, 920, 56, 2) + 25;
-
-  // Texto discreto no lugar do preço (valores mudam com frequência na Shopee)
-  drawDiscreetPriceNote(ctx, infoX, curY + 34);
-
-  // 5. Botão Pulsante de Chamada à Ação (CTA)
-  const ctaY = 1680;
-  const ctaW = 920;
-  const ctaH = 96;
-
-  // Glow do botão
-  ctx.fillStyle = 'rgba(255, 87, 34, 0.35)';
-  roundRect(ctx, infoX - 4, ctaY - 4, ctaW + 8, ctaH + 8, 48);
-  ctx.fill();
-
-  // Fundo do botão
-  ctx.fillStyle = WHITE;
-  roundRect(ctx, infoX, ctaY, ctaW, ctaH, 48);
-  ctx.fill();
-
-  ctx.font = '900 34px sans-serif';
-  ctx.fillStyle = '#0f172a';
-  ctx.textAlign = 'center';
-  ctx.fillText('LINK NO 1º COMENTÁRIO E NA BIO', W / 2, ctaY + 60);
-  ctx.textAlign = 'left';
-
-  return canvas;
 }
 
-/** Linha discreta que substitui o preço em destaque (preço/desconto da Shopee mudam toda hora). */
-function drawDiscreetPriceNote(ctx, x, y) {
-  ctx.font = '600 30px sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-  ctx.textAlign = 'left';
-  ctx.fillText('Confira o preço atualizado no link', x, y);
-}
+const STATIC_IMAGE_CUTS = [
+  { zoom: 1.08, cx: 0.5, cy: 0.5, zoomDelta: 0.08 },
+  { zoom: 1.24, cx: 0.5, cy: 0.42, zoomDelta: 0.06 },
+  { zoom: 1.20, cx: 0.5, cy: 0.58, zoomDelta: 0.07 },
+  { zoom: 1.30, cx: 0.5, cy: 0.50, zoomDelta: 0.08 },
+];
 
-export function renderShortsOverlay(product) {
-  const canvas = createCanvas(W, H);
-  const ctx = canvas.getContext('2d');
+/** Desenha o HUD padrão do Shorts respeitando a Safe Zone da plataforma (Shorts, TikTok, Kwai). */
+function drawShortsHudBase(ctx, product, safeZone = PLATFORM_SAFE_ZONES.youtube_shorts) {
+  // Scrim sutil no topo para garantir legibilidade do selo sem tampar o produto
+  const topScrimH = safeZone.badgeY + 176;
+  const topScrim = ctx.createLinearGradient(0, 0, 0, topScrimH);
+  topScrim.addColorStop(0, 'rgba(11, 12, 16, 0.72)');
+  topScrim.addColorStop(1, 'rgba(11, 12, 16, 0)');
+  ctx.fillStyle = topScrim;
+  ctx.fillRect(0, 0, W, topScrimH);
 
   // Badge Superior Shopee com Logo Oficial
-  const badgeY = 120;
-  const badgeH = 74;
+  const badgeY = safeZone.badgeY;
+  const badgeH = 70;
   const badgeW = 760;
   const badgeX = (W - badgeW) / 2;
 
-  // Sombra suave do badge
-  ctx.fillStyle = 'rgba(255, 87, 34, 0.3)';
-  roundRect(ctx, badgeX - 4, badgeY - 2, badgeW + 8, badgeH + 4, 37);
+  ctx.fillStyle = 'rgba(255, 87, 34, 0.34)';
+  roundRect(ctx, badgeX - 4, badgeY - 2, badgeW + 8, badgeH + 4, 35);
   ctx.fill();
 
-  // Fundo gradiente do badge
   ctx.fillStyle = ORANGE;
-  roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 37);
+  roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 35);
   ctx.fill();
 
   if (product._logoImg) {
-    const logoSize = 54;
+    const logoSize = 50;
     const logoX = badgeX + 16;
     const logoY = badgeY + (badgeH - logoSize) / 2;
     ctx.save();
@@ -554,99 +572,276 @@ export function renderShortsOverlay(product) {
     ctx.drawImage(product._logoImg, logoX, logoY, logoSize, logoSize);
     ctx.restore();
 
+    ctx.font = '900 26px sans-serif';
+    ctx.fillStyle = WHITE;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      product.isFlashDeal ? 'OFERTA RELÂMPAGO • SÓ ATÉ HOJE' : 'ACHADINHOS DO DIA • OFERTA SHOPEE',
+      W / 2 + 24,
+      badgeY + 44
+    );
+  } else {
     ctx.font = '900 27px sans-serif';
     ctx.fillStyle = WHITE;
     ctx.textAlign = 'center';
-    ctx.fillText('ACHADINHOS DO DIA • OFERTA SHOPEE', W / 2 + 25, badgeY + 47);
-  } else {
-    ctx.font = '900 28px sans-serif';
-    ctx.fillStyle = WHITE;
-    ctx.textAlign = 'center';
-    ctx.fillText('ACHADINHO VIRAL DA SHOPEE', W / 2, badgeY + 46);
+    ctx.fillText(
+      product.isFlashDeal ? 'OFERTA RELÂMPAGO SHOPEE HOJE' : 'ACHADINHO VIRAL DA SHOPEE',
+      W / 2,
+      badgeY + 44
+    );
   }
   ctx.textAlign = 'left';
 
-  // Tag "Oferta Shopee" sobre a área do vídeo
-  const cardX = 80;
-  const cardY = 240;
-  ctx.fillStyle = '#FF4713';
-  roundRect(ctx, cardX + 36, cardY + 36, 190, 48, 12);
-  ctx.fill();
-  ctx.font = 'bold 22px sans-serif';
+  // Scrim inferior ajustado à Safe Zone da plataforma
+  const scrimTop = Math.max(1100, safeZone.footerStartY - 120);
+  const scrimGrad = ctx.createLinearGradient(0, scrimTop, 0, H);
+  scrimGrad.addColorStop(0, 'rgba(11, 12, 16, 0)');
+  scrimGrad.addColorStop(0.22, 'rgba(11, 12, 16, 0.72)');
+  scrimGrad.addColorStop(0.55, 'rgba(11, 12, 16, 0.88)');
+  scrimGrad.addColorStop(1, 'rgba(11, 12, 16, 0.94)');
+  ctx.fillStyle = scrimGrad;
+  ctx.fillRect(0, scrimTop, W, H - scrimTop);
+
+  // Informações do Produto dentro da largura útil segura (evita botões laterais do TikTok/Kwai)
+  const infoX = safeZone.infoX;
+  const usableW = W - safeZone.infoX - safeZone.rightInset;
+  let curY = safeZone.footerStartY;
+
+  const hasRating = typeof product.ratingStar === 'number' && product.ratingStar > 0;
+  const hasSales = typeof product.sales === 'number' && product.sales > 0;
+
+  if (hasRating || hasSales) {
+    let textOffsetX = infoX;
+    if (hasRating) {
+      drawStarShape(ctx, infoX + 14, curY - 10, 14, STAR_GOLD);
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillStyle = STAR_GOLD;
+      ctx.fillText(product.ratingStar.toFixed(1), infoX + 36, curY);
+      textOffsetX = infoX + 88;
+    }
+    if (hasSales) {
+      const salesStr = product.sales >= 1000 ? `${Math.floor(product.sales / 1000)} mil` : `${product.sales}`;
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillText(`${hasRating ? ' · ' : ''}${salesStr} vendas registradas`, textOffsetX, curY);
+    }
+    curY += 52;
+  } else {
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillText('Seleção verificada · Achadinhos do Dia', infoX, curY);
+    curY += 46;
+  }
+
+  ctx.font = '800 42px sans-serif';
   ctx.fillStyle = WHITE;
-  ctx.fillText('Oferta Shopee', cardX + 54, cardY + 68);
+  curY = wrapText(ctx, product.name || 'Achadinho Incrível', infoX, curY, usableW, 50, 2) + 20;
 
-  // Moldura sutil elegante ao redor do vídeo
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-  ctx.lineWidth = 4;
-  roundRect(ctx, cardX, cardY, 920, 980, 28);
-  ctx.stroke();
+  drawDiscreetPriceNote(ctx, infoX, curY + 24, Boolean(product.isFlashDeal));
 
-  // Informações do Produto (Abaixo do Card)
-  const infoX = 80;
-  let curY = 1270;
-
-  const rating = product.ratingStar ? product.ratingStar.toFixed(1) : '4.9';
-  const sales = product.sales || 1500;
-  const salesStr = sales >= 1000 ? `${Math.floor(sales / 1000)} mil` : `${sales}`;
-
-  ctx.font = 'bold 30px sans-serif';
-  ctx.fillStyle = STAR_GOLD;
-  ctx.fillText(`★ ${rating}`, infoX, curY);
-
-  ctx.fillStyle = MUTED;
-  ctx.fillText(` ·  mais de ${salesStr} vendas na Shopee`, infoX + 90, curY);
-  curY += 60;
-
-  ctx.font = '800 46px sans-serif';
-  ctx.fillStyle = WHITE;
-  curY = wrapText(ctx, product.name || 'Achadinho Incrível', infoX, curY, 920, 56, 2) + 25;
-
-  // Texto discreto no lugar do preço (valores mudam com frequência na Shopee)
-  drawDiscreetPriceNote(ctx, infoX, curY + 34);
-
-  // Micro-badge de Frete Grátis e Cupons da Shopee (Gatilho de Conversão)
-  const freteY = curY + 64;
+  const freteY = curY + 46;
+  const freteText = 'CONFIRA CUPOM E FRETE NO LINK OFICIAL';
+  ctx.font = '800 18px sans-serif';
+  const freteW = Math.min(usableW, Math.ceil(ctx.measureText(freteText).width) + 32);
   ctx.fillStyle = '#059669';
-  roundRect(ctx, infoX, freteY, 360, 44, 12);
+  roundRect(ctx, infoX, freteY, freteW, 38, 12);
   ctx.fill();
-  ctx.font = '800 20px sans-serif';
   ctx.fillStyle = WHITE;
-  ctx.fillText('🚚 FRETE GRÁTIS + CUPOM DISPONÍVEL', infoX + 16, freteY + 29);
+  ctx.fillText(freteText, infoX + 16, freteY + 26);
 
-  // CTA Duplo de Alta Monetização (Comentário + Bio)
-  const ctaY = 1680;
-  const ctaW = 920;
-  const ctaH = 96;
+  // CTA adaptado à Safe Zone da plataforma
+  const ctaY = safeZone.ctaY;
+  const ctaW = usableW;
+  const ctaH = 88;
 
   ctx.fillStyle = 'rgba(255, 87, 34, 0.45)';
-  roundRect(ctx, infoX - 4, ctaY - 4, ctaW + 8, ctaH + 8, 48);
+  roundRect(ctx, infoX - 4, ctaY - 4, ctaW + 8, ctaH + 8, 44);
   ctx.fill();
 
   ctx.fillStyle = WHITE;
-  roundRect(ctx, infoX, ctaY, ctaW, ctaH, 48);
+  roundRect(ctx, infoX, ctaY, ctaW, ctaH, 44);
   ctx.fill();
 
-  ctx.font = '900 32px sans-serif';
+  ctx.font = '900 26px sans-serif';
   ctx.fillStyle = '#0f172a';
   ctx.textAlign = 'center';
-  ctx.fillText('🔥 COMENTE "QUERO" • LINK NA BIO & FIXADO', W / 2, ctaY + 60);
+  ctx.fillText(safeZone.ctaText, infoX + ctaW / 2, ctaY + 54);
   ctx.textAlign = 'left';
+}
+
+export function renderShortsFrame(product, progress = 0, meta = {}) {
+  const safeZone = resolvePlatformSafeZone(meta.platform || product.platform);
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = BG_COLOR;
+  ctx.fillRect(0, 0, W, H);
+
+  // Modo imagem estática também renderiza em TELA CHEIA (1080x1920) com cortes focados no produto
+  if (product._img) {
+    const cutCount = STATIC_IMAGE_CUTS.length;
+    const clampedProgress = Math.max(0, Math.min(0.9999, progress));
+    const cutIdx = Math.floor(clampedProgress * cutCount);
+    const localProgress = clampedProgress * cutCount - cutIdx;
+    const shot = STATIC_IMAGE_CUTS[cutIdx];
+
+    const entranceBoost = progress < 0.06 ? (1 - progress / 0.06) * 0.05 : 0;
+    const zoom = shot.zoom + localProgress * shot.zoomDelta + entranceBoost;
+    const coverScale = Math.max(W / product._img.width, H / product._img.height) * zoom;
+
+    const iw = product._img.width * coverScale;
+    const ih = product._img.height * coverScale;
+    const ix = (W - iw) * shot.cx;
+    const iy = (H - ih) * shot.cy;
+
+    ctx.drawImage(product._img, ix, iy, iw, ih);
+  }
+
+  drawShortsHudBase(ctx, product, safeZone);
+
+  const currentSec = progress * (meta.totalDuration || 18);
+  if (currentSec <= 3.2) {
+    drawHookPill(ctx, product.hookLabel, safeZone);
+  } else if (meta.totalDuration && currentSec >= Math.max(3.5, meta.totalDuration - 3.2)) {
+    drawEndCtaCard(ctx, meta.siteUrl, safeZone);
+  }
 
   return canvas;
 }
 
+export function renderShortsHookOverlay(product, platform) {
+  const safeZone = resolvePlatformSafeZone(platform || product.platform);
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+  drawHookPill(ctx, product.hookLabel, safeZone);
+  return canvas;
+}
+
+export function renderShortsEndCtaOverlay(siteUrl, platform) {
+  const safeZone = resolvePlatformSafeZone(platform);
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+  drawEndCtaCard(ctx, siteUrl, safeZone);
+  return canvas;
+}
+
+/** Linha discreta que substitui o preço em destaque (preço/desconto da Shopee mudam toda hora). */
+function drawDiscreetPriceNote(ctx, x, y, isFlashDeal = false) {
+  ctx.font = '600 26px sans-serif';
+  ctx.fillStyle = isFlashDeal ? 'rgba(253, 186, 116, 0.92)' : 'rgba(255, 255, 255, 0.72)';
+  ctx.textAlign = 'left';
+  ctx.fillText(
+    isFlashDeal ? 'Oferta relâmpago até hoje · Preço atualizado no link' : 'Confira o preço atualizado no link',
+    x,
+    y
+  );
+}
+
+export function renderShortsOverlay(product, platform) {
+  const safeZone = resolvePlatformSafeZone(platform || product.platform);
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+  drawShortsHudBase(ctx, product, safeZone);
+  return canvas;
+}
+
+export function resolveLocalPublicVideoPath(rawUrl, rootDir = ROOT) {
+  if (typeof rawUrl !== 'string') return null;
+  const cleanPath = rawUrl.trim().split(/[?#]/)[0];
+  if (!cleanPath.startsWith('/')) return null;
+
+  const publicDir = resolve(rootDir, 'public');
+  const candidate = resolve(publicDir, cleanPath.replace(/^\/+/, ''));
+  if (!candidate.startsWith(publicDir + sep)) return null;
+
+  return existsSync(candidate) ? candidate : null;
+}
+
 // ── Pipeline Principal de Geração de Shorts ────────────────────────────────────
+
+function inspectSourceVideo(ffmpegBin, ffprobeBin, videoPath) {
+  const result = { duration: 0, width: 0, height: 0, preCrop: null };
+  if (!ffprobeBin || !videoPath || !existsSync(videoPath)) return result;
+
+  try {
+    const probe = spawnSync(
+      ffprobeBin,
+      [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'format=duration:stream=width,height:stream_tags=rotate:stream_side_data=rotation',
+        '-of', 'json',
+        videoPath,
+      ],
+      { encoding: 'utf-8', timeout: 8000 }
+    );
+    if (probe.status === 0 && probe.stdout) {
+      const data = JSON.parse(probe.stdout);
+      const stream = data.streams?.[0] || {};
+      const dur = parseFloat(data.format?.duration || '0');
+      if (Number.isFinite(dur) && dur > 0) result.duration = dur;
+
+      let w = parseInt(stream.width || '0', 10);
+      let h = parseInt(stream.height || '0', 10);
+      const tagRot = parseInt(stream.tags?.rotate || '0', 10);
+      const sideRot = parseInt(
+        (stream.side_data_list || []).find((s) => s && typeof s.rotation !== 'undefined')?.rotation || '0',
+        10
+      );
+      const rot = Math.abs(sideRot || tagRot || 0) % 180;
+      if (rot === 90 && w > 0 && h > 0) {
+        [w, h] = [h, w];
+      }
+      result.width = w;
+      result.height = h;
+    }
+  } catch {}
+
+  if (result.width >= 180 && result.height >= 180) {
+    try {
+      const samplePoints =
+        result.duration > 5
+          ? [result.duration * 0.25, result.duration * 0.62]
+          : [Math.max(0, result.duration * 0.35)];
+
+      let combinedStderr = '';
+      for (const t of samplePoints) {
+        const detect = spawnSync(
+          ffmpegBin,
+          [
+            '-ss', t.toFixed(2),
+            '-i', videoPath,
+            '-frames:v', '12',
+            '-vf', 'cropdetect=limit=24:round=2:reset=0',
+            '-an',
+            '-f', 'null',
+            '-',
+          ],
+          { encoding: 'utf-8', timeout: 8000 }
+        );
+        if (detect.stderr) combinedStderr += '\n' + detect.stderr;
+      }
+
+      result.preCrop = parseCropDetectOutput(combinedStderr, result.width, result.height);
+    } catch {}
+  }
+
+  return result;
+}
 
 export async function generateShorts({
   product,
   canal = 'Achadinhos do Dia',
-  siteUrl = 'https://achadinhosdodia.com.br',
+  siteUrl = 'https://achadinhos-do-dia-seven.vercel.app',
+  platform = 'youtube_shorts',
+  customScriptText,
   withAudio = true,
   withMusic = true,
+  voiceId,
   outputPath,
   onProgress,
 }) {
+  const safeZone = resolvePlatformSafeZone(platform || product.platform);
   const ffmpeg = findFFmpeg();
   const piperConfig = withAudio ? findPiper() : null;
 
@@ -654,11 +849,21 @@ export async function generateShorts({
   if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
 
-  onProgress?.('Carregando foto do produto em alta definição...');
+  onProgress?.(`Carregando mídia do produto (preset ${safeZone.label})...`);
 
-  if (product.imageUrl) {
+  if (product.localImagePath && existsSync(product.localImagePath)) {
     try {
-      product._img = await fetchImageWithRetry(product.imageUrl);
+      product._img = await loadImage(product.localImagePath);
+    } catch (err) {
+      console.warn('Erro ao carregar imagem local:', err.message);
+    }
+  } else if (product.imageUrl) {
+    try {
+      if (existsSync(product.imageUrl)) {
+        product._img = await loadImage(product.imageUrl);
+      } else {
+        product._img = await fetchImageWithRetry(product.imageUrl);
+      }
     } catch (err) {
       console.warn('Erro ao baixar foto:', err.message);
     }
@@ -674,106 +879,172 @@ export async function generateShorts({
     }
   }
 
-  // 1. Narração estilo TechZone para Shorts (rápida, 10 a 14s)
-  // Começa pelo que o produto FAZ (resultado prático), sem anunciar preço — o preço fica no link.
+  // 1. Narração estruturada (respeita customScriptText editado pelo operador)
   const shortTitle = getShortName(product.name);
   const benefit = getBenefit(product.name);
 
-  const defaultScript = `Olha o que esse ${shortTitle} faz! ${benefit} É daqueles achadinhos da Shopee que facilitam a rotina de verdade, com ótimas avaliações de quem já comprou. O link oficial com o preço atualizado tá fixado no primeiro comentário!`;
-  const scriptText = product.scriptText ? product.scriptText.trim() : defaultScript;
+  const defaultScript = product.isFlashDeal
+    ? `Olha essa oferta relâmpago do ${shortTitle}! ${benefit} Essa promoção vai só até o final do dia, então confira agora. Mas se você chegou tarde, não é problema: o link oficial abre o produto com o preço atualizado!`
+    : `Olha o que esse ${shortTitle} faz na prática! ${benefit} Confira os detalhes completos e o preço atualizado no link oficial.`;
+  const rawScript =
+    (typeof customScriptText === 'string' && customScriptText.trim()) ||
+    (typeof product.scriptText === 'string' && product.scriptText.trim()) ||
+    defaultScript;
+  const scriptText = rawScript.replace(/\[[^\]]+\]\s*/g, '').replace(/\s+/g, ' ').trim();
 
-  let totalDuration = 12.0;
+  let totalDuration = Math.min(safeZone.maxDuration, Number(product.durationSeconds) > 0 ? Number(product.durationSeconds) : 20.0);
   let audioPath = null;
 
   if (withAudio) {
-    onProgress?.('🎙️ Gerando narração neural via Google Gemini Audio API...');
+    onProgress?.('🎙️ Gerando narração humana brasileira via Gemini 3.8 TTS...');
     const wavPath = join(tmpDir, 'shorts_narration.wav');
-    await synthesizeVoiceUnified({
-      text: scriptText,
-      outWavPath: wavPath,
+    const paddedWav = join(tmpDir, 'shorts_padded.wav');
+    const voiceSession = createHumanVoiceSession({
+      apiKey: product.apiKey || process.env.GEMINI_API_KEY,
+      voiceId: voiceId || product.voiceId,
       ffmpegBin: ffmpeg,
       piperConfig,
-      apiKey: product.apiKey,
     });
-
-    const rawDur = getWavDuration(wavPath);
-    totalDuration = Math.max(9.0, rawDur + 0.6); // Respiro de 0.6s
-
-    const paddedWav = join(tmpDir, 'shorts_padded.wav');
-    execSync(`"${ffmpeg}" -y -i "${wavPath}" -af "apad,atrim=0:${totalDuration.toFixed(3)}" "${paddedWav}"`, { stdio: 'ignore' });
+    await voiceSession.synthesizeRaw(scriptText, wavPath, SPEECH_STYLES.wow);
+    const trimmed = trimSilenceAndAlignFrame({
+      ffmpegBin: ffmpeg,
+      inWavPath: wavPath,
+      outWavPath: paddedWav,
+      breathSeconds: 0.45,
+      minDuration: Math.min(18.0, safeZone.maxDuration),
+      fps: FPS,
+    });
+    totalDuration = Math.min(safeZone.maxDuration, trimmed.duration);
     audioPath = paddedWav;
   }
 
-  // 2. Verificar se há vídeo real do vendedor Shopee disponível
-  // Trilha de fundo descontraída (baixinha, abaixa sozinha durante a narração)
+  // 2. Verificar se há vídeo autorizado (local ou vendedor) disponível
   const musicPath = withMusic ? findBackgroundMusic(ROOT) : null;
   if (musicPath) onProgress?.(`🎵 Música de fundo: ${musicPath.split(/[\\/]/).pop()}`);
 
   let sellerLocalPath = null;
-  if (product.sellerVideoUrl && typeof product.sellerVideoUrl === 'string' && product.sellerVideoUrl.startsWith('http')) {
-    onProgress?.('Baixando vídeo real do vendedor da Shopee...');
-    try {
-      const vidRes = await fetch(product.sellerVideoUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Referer': 'https://shopee.com.br/',
-        },
-        signal: AbortSignal.timeout(30000),
-      });
-      if (vidRes.ok) {
-        const vPath = join(tmpDir, 'seller_source.mp4');
-        const vBuf = Buffer.from(await vidRes.arrayBuffer());
-        if (vBuf.length > 50000) {
-          writeFileSync(vPath, vBuf);
-          sellerLocalPath = vPath;
-          onProgress?.('✅ Vídeo do vendedor baixado com sucesso!');
+  if (product.localVideoPath && existsSync(product.localVideoPath)) {
+    sellerLocalPath = product.localVideoPath;
+    onProgress?.('✅ Usando vídeo local autorizado!');
+  }
+  const rawSellerVideoUrl =
+    !sellerLocalPath && typeof product.sellerVideoUrl === 'string' && product.sellerVideoUrl.trim()
+      ? product.sellerVideoUrl.trim()
+      : !sellerLocalPath && typeof product.videoUrl === 'string' && product.videoUrl.trim()
+        ? product.videoUrl.trim()
+        : '';
+
+  if (rawSellerVideoUrl) {
+    const localCandidate = resolveLocalPublicVideoPath(rawSellerVideoUrl, ROOT);
+    if (localCandidate) {
+      sellerLocalPath = localCandidate;
+      onProgress?.('✅ Usando vídeo local enviado pelo operador!');
+    } else if (rawSellerVideoUrl.startsWith('http://') || rawSellerVideoUrl.startsWith('https://')) {
+      onProgress?.('Baixando vídeo real do vendedor da Shopee...');
+      try {
+        const vidRes = await fetch(rawSellerVideoUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Referer': 'https://shopee.com.br/',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(30000),
+        });
+        if (vidRes.ok) {
+          const vPath = join(tmpDir, 'seller_source.mp4');
+          const vBuf = Buffer.from(await vidRes.arrayBuffer());
+          if (vBuf.length > 50000) {
+            writeFileSync(vPath, vBuf);
+            sellerLocalPath = vPath;
+            onProgress?.('✅ Vídeo do vendedor baixado com sucesso!');
+          }
         }
+      } catch (err) {
+        console.warn('Não foi possível baixar o vídeo do vendedor, usando imagem:', err.message);
       }
-    } catch (err) {
-      console.warn('Não foi possível baixar o vídeo do vendedor, usando imagem:', err.message);
     }
   }
 
   if (sellerLocalPath && existsSync(sellerLocalPath)) {
-    // ── MODO VÍDEO DO VENDEDOR (Compositor FFmpeg direto em 1080x1920) ───────────
-    onProgress?.('Compilando vídeo real com layout vertical 9:16 e voz neural...');
+    // ── MODO VÍDEO DO VENDEDOR (Tela cheia 1080x1920 + cortes focados no produto + zero metadados originais) ──
+    onProgress?.('Analisando enquadramento e preparando cortes em tela cheia 9:16...');
     const overlayPath = join(tmpDir, 'shorts_overlay.png');
-    const overlayCanvas = renderShortsOverlay(product);
-    writeFileSync(overlayPath, overlayCanvas.toBuffer('image/png'));
+    const hookOverlayPath = join(tmpDir, 'shorts_hook.png');
+    const endCtaOverlayPath = join(tmpDir, 'shorts_end_cta.png');
 
-    const filterComplex = [
-      '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,colorchannelmixer=aa=0.45[bg]',
-      '[0:v]scale=920:980:force_original_aspect_ratio=decrease,pad=920:980:(920-iw)/2:(980-ih)/2:color=black@0[fg]',
-      '[bg][fg]overlay=80:240[with_fg]',
-      '[with_fg][1:v]overlay=0:0[vout]',
-    ];
+    writeFileSync(overlayPath, renderShortsOverlay(product, safeZone.id).toBuffer('image/png'));
+    writeFileSync(hookOverlayPath, renderShortsHookOverlay(product, safeZone.id).toBuffer('image/png'));
+    writeFileSync(endCtaOverlayPath, renderShortsEndCtaOverlay(siteUrl, safeZone.id).toBuffer('image/png'));
 
-    // Pula o 1º segundo parado que muitos vídeos da Shopee têm na capa, começando direto na ação
-    let sellerStartOffset = 0;
     const ffprobe = findFFprobe();
-    if (ffprobe) {
-      try {
-        const durOut = execSync(
-          `"${ffprobe}" -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${sellerLocalPath}"`,
-          { encoding: 'utf-8' }
-        ).trim();
-        const sellerDur = parseFloat(durOut);
-        if (Number.isFinite(sellerDur) && sellerDur > 5.5) {
-          sellerStartOffset = 1.2;
-        }
-      } catch {}
+    const sourceInfo = inspectSourceVideo(ffmpeg, ffprobe, sellerLocalPath);
+    const segments = buildShortsCutPlan({
+      sourceDuration: sourceInfo.duration,
+      targetDuration: totalDuration,
+    });
+
+    const ctaStart = Math.max(3.5, totalDuration - 3.2).toFixed(2);
+    const filterComplex = [];
+    const ffmpegArgs = ['-y'];
+    let overlayBaseIdx = 1;
+
+    if (segments && segments.length > 0) {
+      onProgress?.(`Editando ${segments.length} cortes dinâmicos em tela cheia focados no produto...`);
+      segments.forEach((seg, idx) => {
+        ffmpegArgs.push('-ss', String(seg.sourceStart), '-t', String(seg.readDuration), '-i', sellerLocalPath);
+        filterComplex.push(
+          buildFullScreenSegmentFilter({
+            inputIndex: idx,
+            outLabel: `seg${idx}`,
+            width: W,
+            height: H,
+            fps: FPS,
+            zoom: seg.zoom,
+            cx: seg.cx,
+            cy: seg.cy,
+            speed: seg.speed,
+            preCrop: sourceInfo.preCrop,
+          })
+        );
+      });
+      const concatInputs = segments.map((_, idx) => `[seg${idx}]`).join('');
+      filterComplex.push(
+        `${concatInputs}concat=n=${segments.length}:v=1:a=0,trim=duration=${totalDuration.toFixed(3)},setpts=PTS-STARTPTS[vid_full]`
+      );
+      overlayBaseIdx = segments.length;
+    } else {
+      onProgress?.('Ajustando vídeo em tela cheia 9:16 com foco no produto...');
+      ffmpegArgs.push('-stream_loop', '-1', '-i', sellerLocalPath);
+      filterComplex.push(
+        buildFullScreenSegmentFilter({
+          inputIndex: 0,
+          outLabel: 'vid_full',
+          width: W,
+          height: H,
+          fps: FPS,
+          zoom: 1.14,
+          cx: 0.5,
+          cy: 0.5,
+          speed: 1.04,
+          preCrop: sourceInfo.preCrop,
+        })
+      );
+      overlayBaseIdx = 1;
     }
 
-    const ffmpegArgs = [
-      '-y',
-      '-stream_loop', '-1',
-      ...(sellerStartOffset > 0 ? ['-ss', String(sellerStartOffset)] : []),
-      '-i', sellerLocalPath,
-      '-loop', '1',
-      '-i', overlayPath,
-    ];
+    ffmpegArgs.push(
+      '-loop', '1', '-i', overlayPath,
+      '-loop', '1', '-i', hookOverlayPath,
+      '-loop', '1', '-i', endCtaOverlayPath
+    );
 
-    let nextInput = 2;
+    filterComplex.push(
+      `[vid_full][${overlayBaseIdx}:v]overlay=0:0[with_base]`,
+      `[with_base][${overlayBaseIdx + 1}:v]overlay=0:0:enable='between(t,0,3.2)'[with_hook]`,
+      `[with_hook][${overlayBaseIdx + 2}:v]overlay=0:0:enable='gte(t,${ctaStart})'[vout]`
+    );
+
+    let nextInput = overlayBaseIdx + 3;
     let voiceIdx = null;
     let musicIdx = null;
     if (audioPath && existsSync(audioPath)) {
@@ -791,6 +1062,7 @@ export async function generateShorts({
     ffmpegArgs.push(
       '-filter_complex', filterComplex.join(';'),
       '-map', '[vout]',
+      '-r', String(FPS),
       '-c:v', 'libx264',
       '-preset', 'veryfast',
       '-threads', '0',
@@ -808,7 +1080,14 @@ export async function generateShorts({
       );
     }
 
-    ffmpegArgs.push(outputPath);
+    ffmpegArgs.push(
+      ...buildOriginalMetadataArgs({
+        title: shortTitle || product.name,
+        artist: canal,
+        hasAudio: Boolean(audioMix),
+      }),
+      outputPath
+    );
 
     await new Promise((resolve, reject) => {
       const proc = spawn(ffmpeg, ffmpegArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -826,7 +1105,7 @@ export async function generateShorts({
 
     for (let f = 0; f < totalFrames; f++) {
       const progress = f / totalFrames;
-      const canvas = renderShortsFrame(product, progress);
+      const canvas = renderShortsFrame(product, progress, { totalDuration, siteUrl, platform: safeZone.id });
       const framePath = join(tmpDir, `frame_${String(f).padStart(5, '0')}.jpg`);
       writeFileSync(framePath, canvas.toBuffer('image/jpeg', { quality: 90 }));
 
@@ -872,7 +1151,14 @@ export async function generateShorts({
       ffmpegArgs.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
     }
 
-    ffmpegArgs.push(outputPath);
+    ffmpegArgs.push(
+      ...buildOriginalMetadataArgs({
+        title: shortTitle || product.name,
+        artist: canal,
+        hasAudio: Boolean(audioMix),
+      }),
+      outputPath
+    );
 
     await new Promise((resolve, reject) => {
       const proc = spawn(ffmpeg, ffmpegArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -908,8 +1194,11 @@ if (process.argv[1] && process.argv[1].endsWith('generate_shorts.mjs')) {
       product: payload.product,
       canal: payload.canal,
       siteUrl: payload.siteUrl,
+      platform: payload.platform || 'youtube_shorts',
+      customScriptText: payload.customScriptText,
       withAudio: payload.withAudio !== false,
       withMusic: payload.withMusic !== false,
+      voiceId: payload.voiceId,
       outputPath: outPath,
       onProgress: (m) => console.log(m),
     })

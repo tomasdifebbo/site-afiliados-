@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export default async function OfertasRelampagoPage() {
   const initialData = await loadLiveFlashDeals({
     categoryId: 0,
-    limit: 36,
+    limit: 60,
     sort: "popular",
   });
 

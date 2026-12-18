@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-12T23:35:48.524Z",
+  "buckets": {
+    "direct": {
+      "visits": 0,
+      "productClicks": 1,
+      "storeClicks": 2,
+      "lastSeenAt": "2026-12-12T23:35:48.524Z"
+    }
+  },
+  "recent": [
+    {
+      "at": "2026-12-12T23:35:48.524Z",
+      "source": "direct",
+      "type": "product_click",
+      "label": "4 em 1 Conjunto de Vassoura e Pá Revolucionário - Limpeza Rápida e sem Sujeira! "
+    },
+    {
+      "at": "2026-12-12T23:33:19.861Z",
+      "source": "direct",
+      "type": "store_click",
+      "label": "Diadora Brasil Oficial"
+    },
+    {
+      "at": "2026-12-12T23:29:36.761Z",
+      "source": "direct",
+      "type": "store_click",
+      "label": "Funko Oficial"
+    }
+  ]
+}

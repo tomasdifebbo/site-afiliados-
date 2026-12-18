@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { LayoutDashboard, ShoppingBag, FolderOpen, FileText, MousePointerClick, ArrowUpRight } from "lucide-react";
 import { ShopeeReportCard } from "./ShopeeReportCard";
+import { YouTubeTrafficCard } from "./YouTubeTrafficCard";
 
 export default async function AdminDashboard() {
   const [productCount, categoryCount, postCount, totalClicks, topProducts] = await Promise.all([
@@ -53,6 +54,9 @@ export default async function AdminDashboard() {
 
       {/* Relatório Oficial Shopee Open API */}
       <ShopeeReportCard />
+
+      {/* Rastreio YouTube Pago vs Orgânico + Links UTM Prontos */}
+      <YouTubeTrafficCard />
 
       {/* Stats Grid - Bento Style */}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '2rem', marginBottom: '4rem' }}>

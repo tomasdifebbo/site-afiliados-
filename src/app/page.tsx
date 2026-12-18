@@ -1,10 +1,14 @@
 import { prisma } from "@/lib/prisma";
-import { Flame, ShieldCheck, ArrowLeftRight, TrendingUp } from "lucide-react";
+import { Flame, TrendingUp } from "lucide-react";
 import InfiniteProductGrid from "@/components/InfiniteProductGrid";
 import { ShopeeHeroBanner, CategoryTopProduct } from "@/components/ShopeeHeroBanner";
 import { ShopeeFlashDeals, FlashDealProduct } from "@/components/ShopeeFlashDeals";
 import { ShopeeSearchBar } from "@/components/ShopeeSearchBar";
+import { HomeCouponsStrip } from "@/components/HomeCouponsStrip";
+import { HomeTrendingSearchesShowcase } from "@/components/HomeTrendingSearchesShowcase";
 import { getWeeklyTrendingShopeeCategories } from "@/lib/trendingCategories";
+import { getDailyTrendingSearches } from "@/lib/trendingSearches";
+import { listPublicCouponShops } from "@/lib/couponShopStorage";
 
 export const dynamic = "force-dynamic";
 
@@ -58,7 +62,7 @@ export default async function Home() {
       topSalesSum: cat.products.reduce((sum, p) => sum + (p.sales ?? 0), 0),
       weeklyClicks: weeklyClicksByCat.get(cat.id) || 0,
     })),
-    10
+    12
   );
 
   // 2. Buscar o produto mais procurado/vendido de cada categoria principal para o Hero Banner
@@ -144,14 +148,30 @@ export default async function Home() {
     },
   });
 
-  const [bannerProductsRaw, flashDealsRaw, totalProducts, initialProducts, trendingCatsResult] =
-    await Promise.all([
-      Promise.all(bannerProductsPromises),
-      flashDealsPromise,
-      totalProductsPromise,
-      initialProductsPromise,
-      trendingCategoriesPromise,
-    ]);
+  const couponShopsPromise = listPublicCouponShops().catch(() => []);
+  const trendingSearchesPromise = getDailyTrendingSearches(12).catch(() => ({
+    terms: [],
+    updatedDate: new Date().toISOString().slice(0, 10),
+    source: "curated",
+  }));
+
+  const [
+    bannerProductsRaw,
+    flashDealsRaw,
+    totalProducts,
+    initialProducts,
+    trendingCatsResult,
+    couponShops,
+    trendingSearches,
+  ] = await Promise.all([
+    Promise.all(bannerProductsPromises),
+    flashDealsPromise,
+    totalProductsPromise,
+    initialProductsPromise,
+    trendingCategoriesPromise,
+    couponShopsPromise,
+    trendingSearchesPromise,
+  ]);
 
   const topProductsByCategory: CategoryTopProduct[] = bannerProductsRaw.filter(
     (p): p is CategoryTopProduct => p !== null
@@ -182,16 +202,16 @@ export default async function Home() {
       <div className="container" style={{ paddingTop: "1.5rem" }}>
         {/* Barra de Busca em Destaque + Faixa de Confiança */}
         <div style={{ marginBottom: "1.5rem" }}>
-          <ShopeeSearchBar />
-          <div className="trust-strip">
-            <span className="trust-pill">
-              <Flame size={13} color="#ff5a1f" /> Ofertas verificadas diariamente
+          <ShopeeSearchBar trendingTerms={trendingSearches.terms.slice(0, 7).map((t) => t.term)} />
+          <div className="trust-strip" role="list" aria-label="Diferenciais do Achadinhos do Dia">
+            <span className="trust-pill" role="listitem">
+              Ofertas verificadas diariamente
             </span>
-            <span className="trust-pill">
-              <ArrowLeftRight size={13} color="#2d3277" /> Comparação Shopee × Mercado Livre
+            <span className="trust-pill" role="listitem">
+              Comparação Shopee × Mercado Livre
             </span>
-            <span className="trust-pill">
-              <ShieldCheck size={13} color="#16a34a" /> Links oficiais de lojas
+            <span className="trust-pill" role="listitem">
+              Links oficiais de lojas
             </span>
           </div>
         </div>
@@ -202,13 +222,16 @@ export default async function Home() {
         {/* Seção Ofertas Relâmpago com Timer Regressivo */}
         <ShopeeFlashDeals products={flashDealsProducts} />
 
-        {/* Barra de Categorias Mais Buscadas na Shopee da Semana */}
+        {/* Faixa de Lojas Oficiais com Cupom na Shopee */}
+        <HomeCouponsStrip shops={couponShops} />
+
+        {/* Grade de Categorias Mais Buscadas na Shopee da Semana (6 colunas) */}
         <div
           style={{
             backgroundColor: "#fff",
-            padding: "1rem 1.15rem",
-            borderRadius: "18px",
-            marginBottom: "1.25rem",
+            padding: "1.25rem 1.35rem",
+            borderRadius: "20px",
+            marginBottom: "1.5rem",
             border: "1px solid rgba(15, 23, 42, 0.06)",
             boxShadow: "0 4px 20px -6px rgba(15, 23, 42, 0.05)",
           }}
@@ -220,15 +243,15 @@ export default async function Home() {
               alignItems: "center",
               gap: "8px",
               flexWrap: "wrap",
-              marginBottom: "0.85rem",
+              marginBottom: "1.1rem",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <span
                 style={{
-                  width: "26px",
-                  height: "26px",
-                  borderRadius: "8px",
+                  width: "28px",
+                  height: "28px",
+                  borderRadius: "9px",
                   background: "linear-gradient(135deg, #ff5a1f 0%, #f59e0b 100%)",
                   color: "#fff",
                   display: "inline-flex",
@@ -236,12 +259,12 @@ export default async function Home() {
                   justifyContent: "center",
                 }}
               >
-                <TrendingUp size={14} />
+                <TrendingUp size={15} />
               </span>
               <span
                 style={{
                   fontFamily: "var(--font-outfit)",
-                  fontSize: "1rem",
+                  fontSize: "1.1rem",
                   fontWeight: 800,
                   color: "#0f172a",
                   letterSpacing: "-0.01em",
@@ -254,62 +277,53 @@ export default async function Home() {
                   display: "inline-flex",
                   alignItems: "center",
                   gap: "4px",
-                  padding: "2px 8px",
+                  padding: "3px 9px",
                   borderRadius: "999px",
                   backgroundColor: "#fff1ec",
                   border: "1px solid rgba(255, 90, 31, 0.22)",
                   color: "#ee4d2d",
-                  fontSize: "0.68rem",
+                  fontSize: "0.7rem",
                   fontWeight: 800,
                 }}
               >
-                <Flame size={11} /> Em alta
+                <Flame size={12} /> Em alta
               </span>
             </div>
             <a
               href="/categorias"
-              style={{ fontSize: "0.82rem", color: "#ff5a1f", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}
+              style={{ fontSize: "0.84rem", color: "#ff5a1f", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}
             >
               Ver todas ({categories.length}) →
             </a>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              gap: "8px",
-              overflowX: "auto",
-              paddingBottom: "4px",
-              scrollbarWidth: "none",
-            }}
-          >
+          <div className="trending-cats-grid">
             {trendingCatsResult.items.map((cat) => (
-              <a key={cat.id} href={`/categoria/${cat.slug}`} className="cat-chip">
-                {cat.thumbUrl ? (
-                  <img src={cat.thumbUrl} alt="" loading="lazy" className="cat-chip-thumb" />
-                ) : null}
+              <a key={cat.id} href={`/categoria/${cat.slug}`} className="trending-cat-card">
                 {cat.rank <= 3 && (
-                  <span
-                    style={{
-                      fontSize: "0.66rem",
-                      fontWeight: 900,
-                      color: "#ee4d2d",
-                      backgroundColor: "#fff1ec",
-                      padding: "1px 5px",
-                      borderRadius: "999px",
-                    }}
-                  >
-                    #{cat.rank}
-                  </span>
+                  <span className="trending-cat-rank">#{cat.rank}</span>
                 )}
-                <span>{cat.name}</span>
-                <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 600 }}>
-                  {cat.productCount.toLocaleString("pt-BR")}
+                <div className="trending-cat-thumb-wrap">
+                  {cat.thumbUrl ? (
+                    <img src={cat.thumbUrl} alt={cat.name} loading="lazy" className="trending-cat-thumb" />
+                  ) : (
+                    <Flame size={24} color="#ff5a1f" />
+                  )}
+                </div>
+                <span className="trending-cat-name">{cat.name}</span>
+                <span className="trending-cat-count">
+                  {cat.productCount.toLocaleString("pt-BR")} ofertas
                 </span>
               </a>
             ))}
           </div>
         </div>
+
+        {/* Vitrine Interativa: Buscas em Alta Hoje na Shopee */}
+        <HomeTrendingSearchesShowcase
+          terms={trendingSearches.terms.slice(0, 6)}
+          updatedDate={trendingSearches.updatedDate}
+        />
 
         {/* Vitrine Geral com Rolagem Infinita e Filtros Inteligentes */}
         <div className="vitrine-wrapper">

@@ -1,10 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { searchProductOffers } from "@/lib/shopee";
 import { identifyProductsFromYouTubeVideo } from "@/lib/youtubeBlogSync";
 import { generateTechZoneScriptWithGemini } from "@/lib/geminiTechZoneScript";
+import {
+  clampVideoProductCount,
+  DEFAULT_SITE_URL,
+  generateHighCtrTitles,
+  generatePinnedComment,
+} from "@/lib/youtubeVideoConfig";
+import { getMostClickedProducts, normalizeClickDays } from "@/lib/mostClickedProducts";
+import {
+  deduplicateProductsByTitle,
+  filterProductsForCategory,
+  filterProductsForSearchQuery,
+  getExpandedSearchQueriesForTerm,
+  inferCategoryFromQuery,
+  normalizeCategoryText,
+} from "@/lib/categoryRelevance";
 
 export const GENRE_CONFIGS: Record<string, { label: string; theme: string; keywords: string; categoryKeywords: string[] }> = {
+  natal: {
+    label: "Natal & Decoração Festiva",
+    theme: "Achadinhos de Natal e Decoração Festiva",
+    keywords: "pisca pisca arvore natal",
+    categoryKeywords: ["natal", "decoracao", "casa", "iluminacao"],
+  },
   cozinha: {
     label: "Casa & Cozinha Prática",
     theme: "Cozinha Prática & Utensílios Inteligentes",
@@ -38,13 +60,13 @@ export const GENRE_CONFIGS: Record<string, { label: string; theme: string; keywo
   infantil: {
     label: "Infantil & Brinquedos Criativos",
     theme: "Achadinhos Infantis e Brinquedos Criativos",
-    keywords: "brinquedos infantil criativo",
+    keywords: "brinquedo educativo infantil",
     categoryKeywords: ["infantil", "brinquedo", "bebe"],
   },
   ferramentas: {
     label: "Ferramentas & Automotivo",
     theme: "Ferramentas Úteis e Acessórios Automotivos",
-    keywords: "ferramentas acessorios automotivos",
+    keywords: "furadeira parafusadeira kit ferramentas",
     categoryKeywords: ["ferramenta", "auto", "carro"],
   },
   fitness: {
@@ -56,6 +78,9 @@ export const GENRE_CONFIGS: Record<string, { label: string; theme: string; keywo
 };
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json();
     const {
@@ -66,10 +91,13 @@ export async function POST(req: NextRequest) {
       genre = "smart",
       searchQuery,
       source = "auto",
-      siteUrl = "https://achadinhosdodia.com.br",
+      days: rawDays,
+      siteUrl = DEFAULT_SITE_URL,
+      productCount: rawProductCount,
       apiKey,
     } = body;
 
+    const targetCount = clampVideoProductCount(rawProductCount);
     let title = "";
     let products: any[] = [];
     let theme = "";
@@ -86,11 +114,23 @@ export async function POST(req: NextRequest) {
     const activeTheme = searchQuery?.trim() || genreConfig.theme;
     const targetKeywords = searchQuery?.trim() || (flashDeals ? `${genreConfig.keywords} oferta relampago` : genreConfig.keywords);
 
-    if (youtubeUrl) {
+    if (source === "most_clicked") {
+      const clickDays = normalizeClickDays(rawDays);
+      const periodLabel = clickDays > 0 ? `dos Últimos ${clickDays} Dias` : "de Todos os Tempos";
+      const clickedData = await getMostClickedProducts({
+        days: clickDays,
+        limit: targetCount,
+        padToLimit: true,
+      });
+      theme = `Achadinhos Mais Clicados ${periodLabel}`;
+      title = `Top ${clickedData.products.length} Achadinhos Mais Clicados da Shopee ${periodLabel} Que Todo Mundo Está Procurando`;
+      products = clickedData.products;
+    } else if (youtubeUrl) {
       const ytData = await identifyProductsFromYouTubeVideo(youtubeUrl);
-      title = ytData.title.startsWith("10") ? ytData.title : `10 Achadinhos da Shopee — ${ytData.title.slice(0, 50)}`;
+      const ytCount = Math.min(targetCount, ytData.products.length || targetCount);
+      title = /^\d+/.test(ytData.title) ? ytData.title : `${ytCount} Achadinhos da Shopee — ${ytData.title.slice(0, 50)}`;
       theme = ytData.title;
-      products = ytData.products;
+      products = ytData.products.slice(0, targetCount);
     } else if (postId) {
       const post = await prisma.post.findUnique({ where: { id: postId } });
       if (!post) return NextResponse.json({ error: "Post não encontrado" }, { status: 404 });
@@ -101,120 +141,214 @@ export async function POST(req: NextRequest) {
         const postProducts = await prisma.product.findMany({
           where: { slug: { in: slugs } },
           include: { category: true },
-          take: 20,
+          take: Math.max(30, targetCount * 2),
         });
-        products = selectDiverseProducts(postProducts, 10);
+        products = selectDiverseProducts(postProducts, targetCount);
       }
     } else if (categoryId) {
       const category = await prisma.category.findUnique({ where: { id: categoryId } });
       if (!category) return NextResponse.json({ error: "Categoria não encontrada" }, { status: 404 });
       theme = category.name;
-      title = `10 Achadinhos da Shopee — ${category.name}`;
+      title = `${targetCount} Achadinhos da Shopee — ${category.name}`;
       const catProducts = await prisma.product.findMany({
         where: { categoryId, ratingStar: { gte: 4 }, price: { gt: 0 } },
         include: { category: true },
         orderBy: { sales: "desc" },
-        take: 40,
+        take: Math.max(45, targetCount * 3),
       });
-      products = selectDiverseProducts(catProducts, 10);
+      products = selectDiverseProducts(catProducts, targetCount);
     } else {
+      const trimmedSearch = searchQuery?.trim() || "";
+      const inferredCategory = trimmedSearch ? inferCategoryFromQuery(trimmedSearch) : selectedGenreKey;
+      const effectiveCategoryName = trimmedSearch
+        ? inferredCategory && GENRE_CONFIGS[inferredCategory]
+          ? GENRE_CONFIGS[inferredCategory].label
+          : trimmedSearch
+        : genreConfig.label;
+
       // 🚀 FONTE AUTOMÁTICA OU OFERTAS RELÂMPAGO INTEGRADA COM BUSCA AO VIVO NA SHOPEE
       // Garante produtos em tempo real do MESMO GÊNERO com links de afiliados oficiais
       if (flashDeals) {
-        title = `10 Super Ofertas Relâmpago da Shopee em ${genreConfig.label} com os Maiores Descontos`;
+        title = `${targetCount} Super Ofertas Relâmpago da Shopee em ${genreConfig.label} com os Maiores Descontos`;
         theme = `Ofertas Relâmpago — ${genreConfig.label}`;
-      } else if (searchQuery?.trim()) {
-        title = `10 Melhores Achadinhos de ${searchQuery.trim()} da Shopee que Valem a Pena`;
-        theme = searchQuery.trim();
+      } else if (trimmedSearch) {
+        title = `${targetCount} Melhores Achadinhos de ${trimmedSearch} da Shopee que Valem a Pena`;
+        theme = trimmedSearch;
       } else {
-        title = `10 Achadinhos Imperdíveis de ${genreConfig.label} da Shopee que Facilitam a Vida`;
+        title = `${targetCount} Achadinhos Imperdíveis de ${genreConfig.label} da Shopee que Facilitam a Vida`;
         theme = genreConfig.theme;
       }
 
-      // 1. Tenta buscar ao vivo na Shopee via Live Search API
+      const mapLiveNode = (node: any) => {
+        const priceNum = parseFloat(node.price) || 0;
+        const originalPriceNum = node.priceMax ? parseFloat(node.priceMax) : null;
+        const discount =
+          node.priceDiscountRate ||
+          (originalPriceNum && originalPriceNum > priceNum
+            ? Math.round((1 - priceNum / originalPriceNum) * 100)
+            : null);
+
+        return {
+          id: String(node.itemId),
+          itemId: String(node.itemId),
+          shopId: String(node.shopId),
+          name: node.productName,
+          price: priceNum,
+          originalPrice: originalPriceNum,
+          discountRate: discount,
+          imageUrl: node.imageUrl,
+          affiliateLink: node.offerLink || node.productLink,
+          sales: node.sales || 0,
+          ratingStar: parseFloat(node.ratingStar) || 4.8,
+          categoryName: effectiveCategoryName,
+          slug: node.productName
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9]+/g, "-")
+            .slice(0, 40),
+        };
+      };
+
+      // 1. Tenta buscar ao vivo na Shopee via Live Search API (com expansão inteligente e filtro estrito)
       try {
-        const liveRes = await searchProductOffers({
-          keyword: targetKeywords,
-          sortType: 2, // mais vendidos
-          limit: 35,
-        });
+        const searchQueriesToRun = trimmedSearch
+          ? getExpandedSearchQueriesForTerm(trimmedSearch, inferredCategory).slice(0, 4)
+          : selectedGenreKey === "ferramentas"
+          ? getExpandedSearchQueriesForTerm("furadeira parafusadeira", "ferramentas").slice(0, 4)
+          : [targetKeywords];
 
-        if (liveRes.nodes && liveRes.nodes.length >= 5) {
-          let candidateNodes = liveRes.nodes;
-          if (flashDeals) {
-            const withDiscount = liveRes.nodes.filter((n) => (n.priceDiscountRate || 0) >= 15);
-            if (withDiscount.length >= 6) {
-              candidateNodes = withDiscount;
+        const perQueryLimit =
+          searchQueriesToRun.length > 1
+            ? Math.min(30, Math.max(15, targetCount * 2))
+            : Math.min(50, Math.max(35, targetCount * 3));
+
+        const filteredBatches: any[][] = [];
+        const rawFallbackPool: any[] = [];
+
+        for (const kw of searchQueriesToRun) {
+          try {
+            const page1 = await searchProductOffers({
+              keyword: kw,
+              sortType: 2, // mais vendidos
+              page: 1,
+              limit: perQueryLimit,
+            });
+
+            let batchNodes = [...(page1.nodes || [])];
+            if (searchQueriesToRun.length === 1 && targetCount > 12 && page1.pageInfo?.hasNextPage) {
+              const page2 = await searchProductOffers({
+                keyword: kw,
+                sortType: 2,
+                page: 2,
+                limit: 40,
+              }).catch(() => ({ nodes: [] as typeof batchNodes }));
+              batchNodes = [...batchNodes, ...(page2.nodes || [])];
             }
+
+            if (flashDeals) {
+              const withDiscount = batchNodes.filter((n) => (n.priceDiscountRate || 0) >= 15);
+              if (withDiscount.length >= Math.min(6, targetCount)) {
+                batchNodes = withDiscount;
+              }
+            }
+
+            const mappedBatch = batchNodes.map(mapLiveNode);
+            rawFallbackPool.push(...mappedBatch);
+
+            const filteredBatch = trimmedSearch
+              ? filterProductsForSearchQuery(trimmedSearch, mappedBatch)
+              : filterProductsForCategory(selectedGenreKey, mappedBatch);
+
+            if (filteredBatch.length > 0) {
+              filteredBatches.push(filteredBatch);
+            }
+          } catch (innerErr: any) {
+            console.warn(`[generate-script] Live Shopee falhou para "${kw}":`, innerErr?.message);
           }
+        }
 
-          const mappedLiveProducts = candidateNodes.map((node) => {
-            const priceNum = parseFloat(node.price) || 0;
-            const originalPriceNum = node.priceMax ? parseFloat(node.priceMax) : null;
-            const discount =
-              node.priceDiscountRate ||
-              (originalPriceNum && originalPriceNum > priceNum
-                ? Math.round((1 - priceNum / originalPriceNum) * 100)
-                : null);
+        // Intercala (round-robin) os lotes quando há múltiplas queries (ex.: kits + furadeiras + esmerilhadeiras + chaves)
+        const interleaved: any[] = [];
+        const maxLen = filteredBatches.reduce((acc, b) => Math.max(acc, b.length), 0);
+        for (let idx = 0; idx < maxLen; idx++) {
+          for (const batch of filteredBatches) {
+            if (batch[idx]) interleaved.push(batch[idx]);
+          }
+        }
 
-            return {
-              id: String(node.itemId),
-              itemId: String(node.itemId),
-              shopId: String(node.shopId),
-              name: node.productName,
-              price: priceNum,
-              originalPrice: originalPriceNum,
-              discountRate: discount,
-              imageUrl: node.imageUrl,
-              affiliateLink: node.offerLink || node.productLink,
-              sales: node.sales || 0,
-              ratingStar: parseFloat(node.ratingStar) || 4.8,
-              categoryName: genreConfig.label,
-              slug: node.productName
-                .toLowerCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^a-z0-9]+/g, "-")
-                .slice(0, 40),
-            };
-          });
-
-          products = selectDiverseProducts(mappedLiveProducts, 10);
+        const dedupedFiltered = deduplicateProductsByTitle(interleaved);
+        if (dedupedFiltered.length >= Math.min(3, targetCount)) {
+          products = selectDiverseProducts(dedupedFiltered, targetCount);
+        } else if (!trimmedSearch && rawFallbackPool.length >= Math.min(5, targetCount)) {
+          products = selectDiverseProducts(deduplicateProductsByTitle(rawFallbackPool), targetCount);
         }
       } catch (shopeeErr: any) {
         console.warn("Aviso: Live Shopee Search indisponível, usando banco local:", shopeeErr.message);
       }
 
-      // 2. Se a Live Search da Shopee não retornou o mínimo de produtos, busca no banco local filtrando estritamente pelo MESMO gênero
-      if (products.length < 5) {
-        const categoryFilters = genreConfig.categoryKeywords.map((kw) => ({
-          name: { contains: kw },
-        }));
+      // 2. Se a Live Search da Shopee retornou menos que targetCount, completa/busca no banco local
+      if (products.length < targetCount) {
+        if (trimmedSearch) {
+          const searchTokens = normalizeCategoryText(trimmedSearch)
+            .split(" ")
+            .filter((w) => w.length >= 3 && !["kit", "kits", "para", "com", "sem", "dos", "das", "jogo"].includes(w));
+          const extraToolTokens =
+            inferredCategory === "ferramentas"
+              ? ["furadeira", "parafusadeira", "esmerilhadeira", "ferramenta", "chave", "maleta"]
+              : [];
+          const allDbTokens = Array.from(new Set([...searchTokens, ...extraToolTokens]));
 
-        const matchingCats = await prisma.category.findMany({
-          where: { OR: categoryFilters },
-          select: { id: true },
-        });
+          if (allDbTokens.length > 0) {
+            const localCandidates = await prisma.product.findMany({
+              where: {
+                price: { gt: 0 },
+                OR: allDbTokens.map((t) => ({ name: { contains: t } })),
+              },
+              include: { category: true },
+              orderBy: [{ sales: "desc" }, { ratingStar: "desc" }],
+              take: Math.max(60, targetCount * 4),
+            });
 
-        const catIds = matchingCats.map((c) => c.id);
-        const whereClause: any = { price: { gt: 0 } };
-        if (catIds.length > 0) {
-          whereClause.categoryId = { in: catIds };
-        }
-        if (flashDeals) {
-          whereClause.discountRate = { gte: 15 };
+            const filteredLocal = filterProductsForSearchQuery(trimmedSearch, localCandidates);
+            const mergedCandidates = deduplicateProductsByTitle([...products, ...filteredLocal]);
+            products = selectDiverseProducts(mergedCandidates, targetCount);
+          }
         } else {
-          whereClause.ratingStar = { gte: 4 };
+          const categoryFilters = genreConfig.categoryKeywords.map((kw) => ({
+            name: { contains: kw },
+          }));
+
+          const matchingCats = await prisma.category.findMany({
+            where: { OR: categoryFilters },
+            select: { id: true },
+          });
+
+          const catIds = matchingCats.map((c) => c.id);
+          const whereClause: any = { price: { gt: 0 } };
+          if (catIds.length > 0) {
+            whereClause.categoryId = { in: catIds };
+          }
+          if (flashDeals) {
+            whereClause.discountRate = { gte: 15 };
+          } else {
+            whereClause.ratingStar = { gte: 4 };
+          }
+
+          const localCandidates = await prisma.product.findMany({
+            where: whereClause,
+            include: { category: true },
+            orderBy: flashDeals ? [{ discountRate: "desc" }, { sales: "desc" }] : [{ sales: "desc" }],
+            take: Math.max(60, targetCount * 4),
+          });
+
+          const filteredLocal = filterProductsForCategory(selectedGenreKey, localCandidates);
+          const mergedCandidates = deduplicateProductsByTitle([
+            ...products,
+            ...(filteredLocal.length > 0 ? filteredLocal : localCandidates),
+          ]);
+          products = selectDiverseProducts(mergedCandidates, targetCount);
         }
-
-        const localCandidates = await prisma.product.findMany({
-          where: whereClause,
-          include: { category: true },
-          orderBy: flashDeals ? [{ discountRate: "desc" }, { sales: "desc" }] : [{ sales: "desc" }],
-          take: 60,
-        });
-
-        products = selectDiverseProducts(localCandidates, 10);
       }
     }
 
@@ -230,14 +364,57 @@ export async function POST(req: NextRequest) {
       apiKey,
     });
 
+    // Hidrata vídeos já salvos no banco (Product.videoUrl) para evitar extração duplicada
+    const itemIds = products.map((p) => (p.itemId ? String(p.itemId) : null)).filter(Boolean) as string[];
+    const savedVideoMap = new Map<string, string>();
+    if (itemIds.length > 0) {
+      const dbWithVideos = await prisma.product
+        .findMany({
+          where: { itemId: { in: itemIds }, videoUrl: { not: null } },
+          select: { itemId: true, videoUrl: true },
+        })
+        .catch(() => []);
+      for (const row of dbWithVideos) {
+        if (row.itemId && row.videoUrl) savedVideoMap.set(row.itemId, row.videoUrl);
+      }
+    }
+
+    const hydratedProducts = products.map((p) => {
+      const savedVid = p.videoUrl || p.sellerVideoUrl || (p.itemId ? savedVideoMap.get(String(p.itemId)) : null) || null;
+      return {
+        id: p.id,
+        itemId: p.itemId ? String(p.itemId) : undefined,
+        shopId: p.shopId ? String(p.shopId) : undefined,
+        slug: p.slug,
+        categoryId: p.categoryId || (p as any).category?.id || null,
+        categoryName: p.categoryName || (p as any).category?.name || "Achadinhos",
+        name: p.name,
+        price: p.price,
+        ratingStar: p.ratingStar,
+        sales: p.sales,
+        discountRate: p.discountRate,
+        discount: p.discountRate ?? p.discount ?? null,
+        imageUrl: p.imageUrl,
+        videoUrl: savedVid,
+        sellerVideoUrl: savedVid,
+        clicks: typeof p.clicks === "number" ? p.clicks : undefined,
+        link: p.affiliateLink || `${siteUrl}/go/${p.slug}?origin=youtube_dark`,
+        affiliateLink: p.affiliateLink || `${siteUrl}/go/${p.slug}?origin=youtube_dark`,
+      };
+    });
+
     const fullScript = techZoneScript.formattedFullScript;
-    const youtubeDescription = generateDescription({ title, products, siteUrl });
-    const thumbnailSuggestion = generateThumbnailGuide(products);
-    const tags = generateTags(products, theme);
+    const youtubeDescription = generateDescription({ title, products: hydratedProducts, siteUrl });
+    const thumbnailSuggestion = generateThumbnailGuide(hydratedProducts);
+    const tags = generateTags(hydratedProducts, theme);
+    const viralTitles = generateHighCtrTitles({ theme: theme || title, products: hydratedProducts });
+    const pinnedComment = generatePinnedComment({ theme: theme || title, siteUrl, products: hydratedProducts });
 
     return NextResponse.json({
       title,
-      productCount: products.length,
+      viralTitles,
+      pinnedComment,
+      productCount: hydratedProducts.length,
       fullScript,
       techZoneData: {
         introNarration: techZoneScript.introNarration,
@@ -248,19 +425,7 @@ export async function POST(req: NextRequest) {
       youtubeDescription,
       thumbnailSuggestion,
       tags,
-      products: products.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        categoryId: p.categoryId || (p as any).category?.id || null,
-        categoryName: p.categoryName || (p as any).category?.name || "Achadinhos",
-        name: p.name,
-        price: p.price,
-        ratingStar: p.ratingStar,
-        sales: p.sales,
-        discountRate: p.discountRate,
-        imageUrl: p.imageUrl,
-        link: p.affiliateLink || `${siteUrl}/go/${p.slug}?origin=youtube_dark`,
-      })),
+      products: hydratedProducts,
     });
   } catch (err: any) {
     console.error("Erro ao gerar roteiro:", err);
@@ -565,11 +730,13 @@ export function generateDescription({ title, products, siteUrl }: {
     `🔗 Links dos produtos (em ordem):`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     ``,
-    ...products.map((p, i) => `${i + 1}. ${p.name.slice(0, 55)} → ${siteUrl}/go/${p.slug}`),
+    ...products.map((p, i) => `${i + 1}. ${p.name.slice(0, 58)} → ${p.affiliateLink || `${siteUrl}/go/${p.slug}`}`),
     ``,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-    `🌐 Site com mais seleções:`,
+    `🌐 Acesse nosso site com Ofertas Relâmpago ao vivo e comparação Shopee × Mercado Livre:`,
     `👉 ${siteUrl}`,
+    ``,
+    `💬 Comente qual dos ${products.length} produtos foi o seu favorito, deixe o like e inscreva-se no canal!`,
     ``,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     `ℹ️ Este canal é um agregador de links de afiliado. Recebemos comissão por compras realizadas pelos nossos links, sem custo adicional para você. Os preços podem variar a qualquer momento — consulte sempre o anúncio oficial antes de comprar.`,
@@ -593,7 +760,7 @@ export function generateThumbnailGuide(products: any[]) {
     `• Opção B: Preto com elementos coloridos — aspecto premium`,
     ``,
     `TEXTO PRINCIPAL (lado esquerdo):`,
-    `• "TOP 10" em fonte grande e bold`,
+    `• "TOP ${products.length}" em fonte grande e bold`,
     `• Subtítulo: "da Shopee" menor, logo abaixo`,
     `• Fonte sugerida: Bebas Neue ou Anton (gratuitas no Canva)`,
     ``,

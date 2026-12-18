@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import fs from "fs";
 import path from "path";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json().catch(() => ({}));
     const { clientId, clientSecret, refreshToken, affiliateTag, affiliateTool } = body;

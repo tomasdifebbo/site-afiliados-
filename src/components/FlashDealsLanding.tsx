@@ -98,6 +98,9 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
   const [officialOnly, setOfficialOnly] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [currentPage, setCurrentPage] = useState<number>(initialData.page || 1);
+  const [hasNextPage, setHasNextPage] = useState<boolean>(initialData.hasNextPage ?? true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [timeLeft, setTimeLeft] = useState({ hours: "01", minutes: "59", seconds: "59" });
 
@@ -136,7 +139,8 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
     try {
       const params = new URLSearchParams({
         categoryId: String(categoryId),
-        limit: "36",
+        limit: "60",
+        page: "1",
         sort,
       });
       if (forceRefresh) params.set("refresh", "1");
@@ -154,13 +158,60 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
         categories: Array.isArray(json.categories) && json.categories.length > 0 ? json.categories : data.categories,
         activeCategoryId: categoryId,
         fetchedAt: json.fetchedAt || new Date().toISOString(),
+        page: Number(json.page) || 1,
+        hasNextPage: Boolean(json.hasNextPage),
         items: Array.isArray(json.items) ? json.items : [],
       });
+      setCurrentPage(Number(json.page) || 1);
+      setHasNextPage(Boolean(json.hasNextPage));
       setActiveCategoryId(categoryId);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao carregar ofertas.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLoadMoreDeals = async () => {
+    if (loading || loadingMore || !hasNextPage) return;
+    const nextPage = currentPage + 1;
+    setLoadingMore(true);
+    setErrorMsg(null);
+    try {
+      const params = new URLSearchParams({
+        categoryId: String(activeCategoryId),
+        limit: "50",
+        page: String(nextPage),
+        sort,
+      });
+      const res = await fetch(`/api/shopee/flash-deals?${params.toString()}`);
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Não foi possível carregar mais ofertas agora.");
+      }
+      const incoming: LiveFlashDealItem[] = Array.isArray(json.items) ? json.items : [];
+      setData((prev) => {
+        const existingIds = new Set(prev.items.map((it) => String(it.itemId || it.id)));
+        const fresh = incoming.filter((it) => {
+          const key = String(it.itemId || it.id);
+          if (!key || existingIds.has(key)) return false;
+          existingIds.add(key);
+          return true;
+        });
+        return {
+          ...prev,
+          fetchedAt: json.fetchedAt || prev.fetchedAt,
+          page: nextPage,
+          hasNextPage: Boolean(json.hasNextPage),
+          items: [...prev.items, ...fresh],
+        };
+      });
+      setCurrentPage(nextPage);
+      setHasNextPage(Boolean(json.hasNextPage));
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao carregar mais ofertas.");
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -954,6 +1005,34 @@ export default function FlashDealsLanding({ initialData }: FlashDealsLandingProp
                   </article>
                 );
               })}
+            </div>
+          )}
+
+          {!loading && hasNextPage && (
+            <div style={{ display: "flex", justifyContent: "center", marginTop: "1.75rem" }}>
+              <button
+                type="button"
+                onClick={handleLoadMoreDeals}
+                disabled={loadingMore}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "0.85rem 1.8rem",
+                  borderRadius: "999px",
+                  border: "none",
+                  background: "linear-gradient(135deg, #ff5a1f 0%, #f59e0b 100%)",
+                  color: "#ffffff",
+                  fontWeight: 900,
+                  fontSize: "0.92rem",
+                  cursor: loadingMore ? "not-allowed" : "pointer",
+                  opacity: loadingMore ? 0.7 : 1,
+                  boxShadow: "0 10px 24px -8px rgba(255, 90, 31, 0.5)",
+                }}
+              >
+                <Zap size={16} fill="#fff" />
+                {loadingMore ? "Carregando mais ofertas..." : `Carregar Mais Ofertas (Página ${currentPage + 1})`}
+              </button>
             </div>
           )}
         </div>

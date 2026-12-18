@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { searchProductOffers } from "@/lib/shopee";
 import {
@@ -10,8 +11,20 @@ import {
   generateTags,
   GENRE_CONFIGS,
 } from "@/app/api/admin/youtube/generate-script/route";
+import { generatePinnedComment } from "@/lib/youtubeVideoConfig";
+import {
+  deduplicateProductsByTitle,
+  filterProductsForCategory,
+  filterProductsForSearchQuery,
+  getExpandedSearchQueriesForTerm,
+  inferCategoryFromQuery,
+  normalizeCategoryText,
+} from "@/lib/categoryRelevance";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json();
     const {
@@ -20,8 +33,11 @@ export async function POST(req: NextRequest) {
       currentProductSlugs = [],
       positionIndex = 0,
       targetGenre,
-      siteUrl = "https://achadinhosdodia.com.br",
-      theme = "10 Achadinhos Incríveis da Shopee",
+      searchQuery,
+      activeGenre,
+      activeCategoryId,
+      siteUrl = "https://achadinhos-do-dia-seven.vercel.app",
+      theme = "Achadinhos Incríveis da Shopee",
       allProducts = [],
       techZoneData,
       apiKey,
@@ -34,31 +50,93 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Coleta todos os IDs e Slugs para garantir que o substituto seja 100% inédito
-    const excludedIds: string[] = [
-      ...currentProductIds,
-      productToRemove.id,
-      productToRemove.itemId,
-    ].map(String).filter(Boolean);
+    // Coleta todos os IDs, itemIds, slugs e assinaturas de títulos para garantir substituto 100% inédito
+    const excludedIds: string[] = Array.from(
+      new Set(
+        [
+          ...currentProductIds,
+          ...allProducts.flatMap((p: any) => [p?.id, p?.itemId]),
+          productToRemove.id,
+          productToRemove.itemId,
+        ]
+          .filter(Boolean)
+          .map(String)
+      )
+    );
 
-    const excludedSlugs: string[] = [
-      ...currentProductSlugs,
-      productToRemove.slug,
-      productToRemove.id,
-      productToRemove.itemId,
-    ].map(String).filter(Boolean);
+    const excludedSlugs: string[] = Array.from(
+      new Set(
+        [
+          ...currentProductSlugs,
+          ...allProducts.flatMap((p: any) => [p?.slug, p?.id, p?.itemId]),
+          productToRemove.slug,
+          productToRemove.id,
+          productToRemove.itemId,
+        ]
+          .filter(Boolean)
+          .map(String)
+      )
+    );
 
-    let candidate = null;
-    let targetCategoryId = productToRemove.categoryId;
+    const excludedTitleSigs = new Set<string>(
+      [
+        ...allProducts.map((p: any) => normalizeCategoryText(p?.name || "").slice(0, 55)),
+        normalizeCategoryText(productToRemove?.name || "").slice(0, 55),
+      ].filter(Boolean)
+    );
+
+    let candidate: any = null;
+    const trimmedSearch = typeof searchQuery === "string" ? searchQuery.trim() : "";
+    const resolvedExplicitGenre =
+      targetGenre && targetGenre !== "mesma" && GENRE_CONFIGS[targetGenre]
+        ? String(targetGenre)
+        : undefined;
+    const resolvedActiveGenre =
+      !resolvedExplicitGenre && !trimmedSearch && activeGenre && GENRE_CONFIGS[activeGenre]
+        ? String(activeGenre)
+        : undefined;
+
+    let targetCategoryId = activeCategoryId || productToRemove.categoryId;
     let targetCategoryName = productToRemove.categoryName || "Achadinhos";
+    let effectiveCategory: string | undefined = undefined;
+    let searchQueriesToRun: string[] = [];
 
-    // 1. Determina a palavra-chave de busca
-    let searchKeyword = "";
-    if (targetGenre && targetGenre !== "mesma" && GENRE_CONFIGS[targetGenre]) {
-      searchKeyword = GENRE_CONFIGS[targetGenre].keywords;
-      targetCategoryName = GENRE_CONFIGS[targetGenre].label;
-    } else {
-      searchKeyword =
+    // 1. Determina o contexto exato de busca (prioridade: dropdown nicho > busca atual > gênero atual > categoria do site > produto anterior)
+    if (resolvedExplicitGenre) {
+      effectiveCategory = resolvedExplicitGenre;
+      targetCategoryName = GENRE_CONFIGS[resolvedExplicitGenre].label;
+      searchQueriesToRun =
+        resolvedExplicitGenre === "ferramentas"
+          ? getExpandedSearchQueriesForTerm("furadeira parafusadeira", "ferramentas").slice(0, 4)
+          : [GENRE_CONFIGS[resolvedExplicitGenre].keywords];
+    } else if (trimmedSearch) {
+      effectiveCategory = inferCategoryFromQuery(trimmedSearch);
+      targetCategoryName =
+        effectiveCategory && GENRE_CONFIGS[effectiveCategory]
+          ? GENRE_CONFIGS[effectiveCategory].label
+          : trimmedSearch;
+      searchQueriesToRun = getExpandedSearchQueriesForTerm(trimmedSearch, effectiveCategory).slice(0, 4);
+    } else if (resolvedActiveGenre) {
+      effectiveCategory = resolvedActiveGenre;
+      targetCategoryName = GENRE_CONFIGS[resolvedActiveGenre].label;
+      searchQueriesToRun =
+        resolvedActiveGenre === "ferramentas"
+          ? getExpandedSearchQueriesForTerm("furadeira parafusadeira", "ferramentas").slice(0, 4)
+          : [GENRE_CONFIGS[resolvedActiveGenre].keywords];
+    } else if (activeCategoryId) {
+      const activeCat = await prisma.category
+        .findUnique({ where: { id: String(activeCategoryId) } })
+        .catch(() => null);
+      if (activeCat) {
+        targetCategoryId = activeCat.id;
+        targetCategoryName = activeCat.name;
+        effectiveCategory = inferCategoryFromQuery(activeCat.name);
+        searchQueriesToRun = getExpandedSearchQueriesForTerm(activeCat.name, effectiveCategory).slice(0, 4);
+      }
+    }
+
+    if (searchQueriesToRun.length === 0) {
+      const fallbackKeyword =
         productToRemove.categoryName?.replace(/&/g, " ") ||
         productToRemove.name
           ?.split(/\s+/)
@@ -66,70 +144,127 @@ export async function POST(req: NextRequest) {
           .slice(0, 3)
           .join(" ") ||
         "achadinhos utilidades";
+      effectiveCategory = inferCategoryFromQuery(fallbackKeyword);
+      searchQueriesToRun = getExpandedSearchQueriesForTerm(fallbackKeyword, effectiveCategory).slice(0, 4);
     }
 
     // Raízes do título do produto sendo removido para evitar trocar por outro idêntico
-    const removeWords = (productToRemove.name || "")
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9\s]/g, " ")
+    const removeWords = normalizeCategoryText(productToRemove.name || "")
       .split(/\s+/)
-      .filter((w: string) => w.length >= 4 && !["para", "com", "sem", "novo", "mini"].includes(w));
+      .filter((w: string) => w.length >= 4 && !["para", "com", "sem", "novo", "mini", "ferramentas", "ferramenta"].includes(w));
 
-    // 2. PRIORIDADE 1: Busca AO VIVO na Shopee Open API (Mecanismo Live Search)
-    // Traz produtos reais mais vendidos sem limite de estoque
-    try {
-      const liveRes = await searchProductOffers({
-        keyword: searchKeyword,
-        sortType: 2, // mais vendidos
-        limit: 45,
-      });
+    const isEligibleCandidate = (item: { id?: string | null; itemId?: string | number | null; slug?: string | null; name?: string | null }) => {
+      const idStr = item.itemId ? String(item.itemId) : item.id ? String(item.id) : "";
+      const slugStr = item.slug ? String(item.slug) : "";
+      const titleSig = normalizeCategoryText(item.name || "").slice(0, 55);
+      if (idStr && (excludedIds.includes(idStr) || excludedSlugs.includes(idStr))) return false;
+      if (slugStr && excludedSlugs.includes(slugStr)) return false;
+      if (titleSig && excludedTitleSigs.has(titleSig)) return false;
+      return true;
+    };
 
-      if (liveRes.nodes && liveRes.nodes.length > 0) {
-        const liveMatch = liveRes.nodes.find((node) => {
-          const idStr = String(node.itemId);
-          if (excludedIds.includes(idStr) || excludedSlugs.includes(idStr)) return false;
+    // 2. PRIORIDADE 1: Busca AO VIVO na Shopee Open API com a mesma expansão e filtros do Buscar
+    if (!activeCategoryId || resolvedExplicitGenre || trimmedSearch || resolvedActiveGenre) {
+      try {
+        const filteredBatches: any[][] = [];
 
-          const nodeWords = node.productName
-            .toLowerCase()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/[^a-z0-9\s]/g, " ")
-            .split(/\s+/);
+        for (const kw of searchQueriesToRun) {
+          try {
+            const liveRes = await searchProductOffers({
+              keyword: kw,
+              sortType: 2, // mais vendidos
+              limit: 35,
+            });
 
-          // Se tiver candidatos suficientes, evita trocar produto por outro com o mesmo conceito
-          const sharedRoots = removeWords.filter((w: string) => nodeWords.includes(w));
-          if (sharedRoots.length >= 2 && liveRes.nodes.length > 5) return false;
+            if (liveRes.nodes && liveRes.nodes.length > 0) {
+              const mappedBatch = liveRes.nodes.map((node) => ({
+                id: String(node.itemId),
+                itemId: String(node.itemId),
+                shopId: String(node.shopId || ""),
+                slug: String(node.itemId),
+                categoryId: targetCategoryId || "shopee-live",
+                category: { name: targetCategoryName },
+                name: node.productName,
+                price: parseFloat(node.price) || 0,
+                ratingStar: parseFloat(node.ratingStar) || 4.8,
+                sales: node.sales || 0,
+                discountRate: node.priceDiscountRate || null,
+                imageUrl: node.imageUrl,
+                affiliateLink: node.offerLink || node.productLink,
+              }));
 
-          return true;
-        });
+              const filteredBatch = trimmedSearch
+                ? filterProductsForSearchQuery(trimmedSearch, mappedBatch)
+                : effectiveCategory
+                ? filterProductsForCategory(effectiveCategory, mappedBatch)
+                : deduplicateProductsByTitle(mappedBatch);
 
-        if (liveMatch) {
-          const priceNum = parseFloat(liveMatch.price) || 0;
-          const origPrice = liveMatch.priceMax ? parseFloat(liveMatch.priceMax) : null;
-          candidate = {
-            id: String(liveMatch.itemId),
-            itemId: String(liveMatch.itemId),
-            slug: String(liveMatch.itemId),
-            categoryId: targetCategoryId || "shopee-live",
-            category: { name: targetCategoryName },
-            name: liveMatch.productName,
-            price: priceNum,
-            ratingStar: parseFloat(liveMatch.ratingStar) || 4.8,
-            sales: liveMatch.sales || 0,
-            discountRate: liveMatch.priceDiscountRate || null,
-            imageUrl: liveMatch.imageUrl,
-            affiliateLink: liveMatch.offerLink || liveMatch.productLink,
-          } as any;
+              const eligibleBatch = filteredBatch.filter(isEligibleCandidate);
+              if (eligibleBatch.length > 0) {
+                filteredBatches.push(eligibleBatch);
+              }
+            }
+          } catch (innerErr: any) {
+            console.warn(`[replace-product] Live Shopee falhou para "${kw}":`, innerErr?.message);
+          }
         }
+
+        // Intercala (round-robin) entre as queries expandidas para garantir variedade real
+        const interleaved: any[] = [];
+        const maxLen = filteredBatches.reduce((acc, b) => Math.max(acc, b.length), 0);
+        for (let idx = 0; idx < maxLen; idx++) {
+          for (const batch of filteredBatches) {
+            if (batch[idx]) interleaved.push(batch[idx]);
+          }
+        }
+
+        const pool = deduplicateProductsByTitle(interleaved);
+        if (pool.length > 0) {
+          const diverseMatch = pool.find((item) => {
+            const nodeWords = normalizeCategoryText(item.name || "").split(/\s+/);
+            const sharedRoots = removeWords.filter((w: string) => nodeWords.includes(w));
+            return !(sharedRoots.length >= 2 && pool.length > 3);
+          });
+          candidate = diverseMatch || pool[0];
+        }
+      } catch (liveErr: any) {
+        console.warn("Aviso: Live Shopee Search em replace-product falhou, usando banco local:", liveErr.message);
       }
-    } catch (liveErr: any) {
-      console.warn("Aviso: Live Shopee Search em replace-product falhou, usando banco local:", liveErr.message);
     }
 
-    // 3. PRIORIDADE 2: Se a Live Search da Shopee não retornou, busca no banco local
-    if (!candidate) {
+    // 3. PRIORIDADE 2: Fallback no banco local respeitando o termo buscado / categoria ativa
+    if (!candidate && trimmedSearch) {
+      const searchTokens = normalizeCategoryText(trimmedSearch)
+        .split(" ")
+        .filter((w) => w.length >= 3 && !["kit", "kits", "para", "com", "sem", "dos", "das", "jogo"].includes(w));
+      const extraToolTokens =
+        effectiveCategory === "ferramentas"
+          ? ["furadeira", "parafusadeira", "esmerilhadeira", "ferramenta", "chave", "maleta"]
+          : [];
+      const allDbTokens = Array.from(new Set([...searchTokens, ...extraToolTokens]));
+
+      if (allDbTokens.length > 0) {
+        const localMatches = await prisma.product.findMany({
+          where: {
+            id: { notIn: excludedIds },
+            slug: { notIn: excludedSlugs },
+            price: { gt: 0 },
+            imageUrl: { not: "" },
+            OR: allDbTokens.map((t) => ({ name: { contains: t } })),
+          },
+          include: { category: true },
+          orderBy: [{ sales: "desc" }, { ratingStar: "desc" }],
+          take: 40,
+        });
+
+        const filteredLocal = filterProductsForSearchQuery(trimmedSearch, localMatches).filter(isEligibleCandidate);
+        if (filteredLocal.length > 0) {
+          candidate = filteredLocal[0];
+        }
+      }
+    }
+
+    if (!candidate && !trimmedSearch && !resolvedExplicitGenre && !resolvedActiveGenre) {
       if (!targetCategoryId && (productToRemove.id || productToRemove.slug)) {
         const orig = await prisma.product.findFirst({
           where: {
@@ -158,15 +293,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4. Se ainda não achou, busca no banco por categoria similar
-    if (!candidate && productToRemove.categoryName) {
-      const cat = await prisma.category.findFirst({
-        where: { name: { contains: productToRemove.categoryName } },
-      });
-      if (cat) {
-        candidate = await prisma.product.findFirst({
+    // 4. Se ainda não achou e há categoria/gênero ativo, busca no banco por categoria compatível filtrada
+    if (!candidate && effectiveCategory && GENRE_CONFIGS[effectiveCategory]) {
+      const catFilters = GENRE_CONFIGS[effectiveCategory].categoryKeywords.map((kw) => ({
+        name: { contains: kw },
+      }));
+      const cats = await prisma.category.findMany({ where: { OR: catFilters }, select: { id: true } });
+      if (cats.length > 0) {
+        const localCatItems = await prisma.product.findMany({
           where: {
-            categoryId: cat.id,
+            categoryId: { in: cats.map((c) => c.id) },
             id: { notIn: excludedIds },
             slug: { notIn: excludedSlugs },
             price: { gt: 0 },
@@ -174,12 +310,17 @@ export async function POST(req: NextRequest) {
           },
           include: { category: true },
           orderBy: [{ sales: "desc" }, { ratingStar: "desc" }],
+          take: 40,
         });
+        const filteredLocal = filterProductsForCategory(effectiveCategory, localCatItems).filter(isEligibleCandidate);
+        if (filteredLocal.length > 0) {
+          candidate = filteredLocal[0];
+        }
       }
     }
 
-    // 5. Se ainda não achou, top vendas geral que não esteja na lista negra
-    if (!candidate) {
+    // 5. Último recurso: apenas se não havia busca livre específica, busca na categoria do produto ou top vendas
+    if (!candidate && !trimmedSearch) {
       candidate = await prisma.product.findFirst({
         where: {
           id: { notIn: excludedIds },
@@ -199,9 +340,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Verifica se o substituto já tem vídeo real salvo no banco
+    let hydratedVideoUrl: string | null = (candidate as any).videoUrl || null;
+    if (!hydratedVideoUrl && candidate.itemId) {
+      try {
+        const dbMatch = await prisma.product.findUnique({
+          where: { itemId: String(candidate.itemId) },
+          select: { videoUrl: true, shopId: true },
+        });
+        if (dbMatch?.videoUrl) hydratedVideoUrl = dbMatch.videoUrl;
+        if (!candidate.shopId && dbMatch?.shopId) (candidate as any).shopId = dbMatch.shopId;
+      } catch {}
+    }
+
     // Objeto formatado do novo produto
     const replacement = {
       id: candidate.id,
+      itemId: candidate.itemId ? String(candidate.itemId) : undefined,
+      shopId: (candidate as any).shopId ? String((candidate as any).shopId) : undefined,
       slug: candidate.slug,
       categoryId: candidate.categoryId,
       categoryName: candidate.category?.name || "Achadinhos",
@@ -211,7 +367,10 @@ export async function POST(req: NextRequest) {
       sales: candidate.sales,
       discountRate: candidate.discountRate,
       imageUrl: candidate.imageUrl,
-      link: `${siteUrl}/go/${candidate.slug}?origin=youtube_dark`,
+      videoUrl: hydratedVideoUrl,
+      sellerVideoUrl: hydratedVideoUrl,
+      affiliateLink: (candidate as any).affiliateLink || undefined,
+      link: (candidate as any).affiliateLink || `${siteUrl}/go/${candidate.slug}?origin=youtube_dark`,
     };
 
     // Gera a narração e gancho estilo TechZone para o novo produto
@@ -270,6 +429,11 @@ export async function POST(req: NextRequest) {
     });
 
     const updatedTags = generateTags(updatedProducts, theme);
+    const updatedPinnedComment = generatePinnedComment({
+      theme: theme || "Achadinhos Incríveis da Shopee",
+      siteUrl,
+      products: updatedProducts,
+    });
 
     return NextResponse.json({
       success: true,
@@ -277,6 +441,7 @@ export async function POST(req: NextRequest) {
       techZoneItem: newTechZoneItem,
       updatedProducts,
       updatedDescription,
+      pinnedComment: updatedPinnedComment,
       fullScript: formattedScriptObj.formattedFullScript,
       techZoneData: {
         introNarration: techZoneData?.introNarration,

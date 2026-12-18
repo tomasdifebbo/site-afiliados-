@@ -1,7 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
 
 export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const inspect = req.nextUrl.searchParams.get("inspect");
     const categories = await prisma.category.findMany({
@@ -52,6 +55,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const saudeCat = await prisma.category.findUnique({ where: { slug: "saude" } });
     let eletroCat = await prisma.category.findUnique({ where: { slug: "eletrodomesticos" } });

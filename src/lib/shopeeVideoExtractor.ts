@@ -5,11 +5,18 @@ export interface ShopeeVideoExtractResult {
   success: boolean;
   videoUrl?: string;
   allVideos?: Array<{ url: string; title: string; type: string; rating?: number }>;
+  allImages?: string[];
   duration?: number;
   title?: string;
   shopId?: string;
   itemId?: string;
-  source?: "shopee_vod" | "pdp_json" | "dom" | "direct_vod" | "review";
+  desktopUrl?: string;
+  requiresLogin?: boolean;
+  hasVideo?: boolean;
+  downloadedLocally?: boolean;
+  remoteVideoUrl?: string;
+  sizeBytes?: number;
+  source?: "shopee_vod" | "pdp_json" | "dom" | "direct_vod" | "review" | "modal_download" | "modal";
   error?: string;
 }
 
@@ -49,7 +56,7 @@ export async function extractShopeeProductVideo(
         success: false,
         error: "Tempo limite esgotado ao extrair vídeo da Shopee.",
       });
-    }, options?.timeoutMs || 30000);
+    }, options?.timeoutMs || 45000);
 
     proc.on("close", () => {
       clearTimeout(timeout);

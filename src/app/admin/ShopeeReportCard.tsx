@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { DollarSign, ShoppingCart, MousePointer, TrendingUp, RefreshCw, AlertCircle, CheckCircle, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { DollarSign, ShoppingCart, MousePointer, TrendingUp, RefreshCw, AlertCircle, CheckCircle, Sparkles, Film, Smartphone } from "lucide-react";
+import { safeResponseJson } from "@/lib/safeJson";
 
 export function ShopeeReportCard() {
   const [days, setDays] = useState<number>(30);
@@ -13,8 +15,8 @@ export function ShopeeReportCard() {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch(`/api/admin/shopee/report?days=${d}`);
-      const json = await res.json();
+      const res = await fetch(`/api/admin/shopee/report?days=${d}`, { cache: "no-store" });
+      const json = await safeResponseJson(res);
       if (!res.ok) throw new Error(json.error || "Erro ao carregar relatório");
       setData(json);
     } catch (err: any) {
@@ -238,9 +240,58 @@ export function ShopeeReportCard() {
       {/* Top Produtos com mais cliques e comissão */}
       {data?.topClickedProducts && data.topClickedProducts.length > 0 && (
         <div>
-          <h3 style={{ fontSize: "1.05rem", fontWeight: 800, marginBottom: "1rem", color: "#111" }}>
-            Top Ofertas Mais Clicadas no Período
-          </h3>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "10px",
+              marginBottom: "1rem",
+            }}
+          >
+            <h3 style={{ fontSize: "1.05rem", fontWeight: 800, margin: 0, color: "#111" }}>
+              Top Ofertas Mais Clicadas no Período
+            </h3>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <Link
+                href={`/admin/youtube?section=youtube&source=most_clicked&days=${days}&count=${Math.max(3, Math.min(20, data.topClickedProducts.length))}&autogen=1`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "7px 14px",
+                  borderRadius: "10px",
+                  background: "linear-gradient(135deg, #FF5722 0%, #ea580c 100%)",
+                  color: "#fff",
+                  fontWeight: 800,
+                  fontSize: "0.8rem",
+                  textDecoration: "none",
+                  boxShadow: "0 3px 10px rgba(234, 88, 12, 0.28)",
+                }}
+              >
+                <Film size={15} /> Gerar Vídeo 16:9 dos Mais Clicados
+              </Link>
+              <Link
+                href={`/admin/youtube?section=pipeline&tab=most_clicked&days=${days}`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "7px 12px",
+                  borderRadius: "10px",
+                  background: "#0f172a",
+                  color: "#fff",
+                  fontWeight: 800,
+                  fontSize: "0.8rem",
+                  textDecoration: "none",
+                }}
+              >
+                <Smartphone size={14} /> Abrir p/ Shorts 9:16
+              </Link>
+            </div>
+          </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {data.topClickedProducts.map((p: any) => (
               <div
@@ -253,9 +304,11 @@ export function ShopeeReportCard() {
                   borderRadius: "14px",
                   backgroundColor: "#f9fafb",
                   border: "1px solid #f3f4f6",
+                  gap: "12px",
+                  flexWrap: "wrap",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: "1 1 260px" }}>
                   <img
                     src={p.imageUrl}
                     alt={p.name}
@@ -281,10 +334,30 @@ export function ShopeeReportCard() {
                   </div>
                 </div>
 
-                <div style={{ textAlign: "right", flexShrink: 0, paddingLeft: "12px" }}>
-                  <span style={{ fontWeight: 800, color: "#ea580c", fontSize: "0.95rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
+                  <span style={{ fontWeight: 800, color: "#ea580c", fontSize: "0.92rem" }}>
                     {p.clicks} cliques
                   </span>
+                  <Link
+                    href={`/admin/youtube?section=pipeline&productId=${encodeURIComponent(p.id)}&days=${days}`}
+                    title="Abrir este produto direto no gerador de Short 9:16"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "6px 11px",
+                      borderRadius: "9px",
+                      background: "#fff7ed",
+                      border: "1px solid #fdba74",
+                      color: "#c2410c",
+                      fontWeight: 800,
+                      fontSize: "0.76rem",
+                      textDecoration: "none",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <Smartphone size={13} /> Gerar Short
+                  </Link>
                 </div>
               </div>
             ))}

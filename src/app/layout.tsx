@@ -3,6 +3,8 @@ import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 import PwaInstallPrompt, { InstallShortcutButton } from "@/components/PwaInstallPrompt";
 import MobileBottomNav from "@/components/MobileBottomNav";
+import { UtmAttributionTracker } from "@/components/UtmAttributionTracker";
+import { FooterTrendingSearches } from "@/components/FooterTrendingSearches";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
@@ -49,74 +51,34 @@ export default function RootLayout({
     <html lang="pt-BR">
       <body className={`${inter.variable} ${outfit.variable}`}>
         <header className="glass" style={{ position: "sticky", top: 0, zIndex: 50 }}>
-          <div
-            className="container"
-            style={{
-              height: "72px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "1rem",
-            }}
-          >
-            <a
-              href="/"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "11px",
-                flexShrink: 0,
-                textDecoration: "none",
-              }}
-            >
+          <div className="container header-inner">
+            <a href="/" className="header-brand">
               <img
                 src="/logo.png"
                 alt="Logo Achadinhos do Dia"
-                style={{
-                  width: "44px",
-                  height: "44px",
-                  borderRadius: "50%",
-                  objectFit: "cover",
-                  border: "2px solid rgba(255, 90, 31, 0.35)",
-                  boxShadow: "0 4px 14px rgba(15, 23, 42, 0.12)",
-                  flexShrink: 0,
-                }}
+                className="header-logo-img"
               />
-              <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.12 }}>
-                <span
-                  className="header-logo-text"
-                  style={{
-                    fontFamily: "var(--font-outfit)",
-                    fontSize: "1.42rem",
-                    fontWeight: 900,
-                    color: "#0f172a",
-                    margin: 0,
-                    letterSpacing: "-0.03em",
-                  }}
-                >
+              <div className="header-brand-text">
+                <span className="header-logo-text">
                   Achadinhos <span style={{ color: "#ff5a1f" }}>do Dia</span>
                 </span>
-                <span
-                  className="header-subtitle"
-                  style={{
-                    fontSize: "0.64rem",
-                    fontWeight: 800,
-                    color: "#f59e0b",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.08em",
-                  }}
-                >
+                <span className="header-subtitle">
                   Ofertas Verificadas
                 </span>
               </div>
             </a>
 
-            <nav className="header-nav" style={{ display: "flex", gap: "0.4rem", flexShrink: 0, alignItems: "center" }}>
+            <nav className="header-nav">
               <a href="/" className="nav-pill nav-pill-desktop-only">
                 Home
               </a>
               <a href="/ofertas-relampago" className="nav-pill nav-pill-flash">
                 ⚡ Relâmpago
+              </a>
+              <a href="/lojas-com-cupom" className="nav-pill nav-pill-coupons">
+                <span aria-hidden="true">🏪</span>{" "}
+                <span className="nav-label-full">Lojas com Cupom</span>
+                <span className="nav-label-short">Cupons</span>
               </a>
               <a href="/categorias" className="nav-pill nav-pill-desktop-only">
                 Categorias
@@ -184,6 +146,9 @@ export default function RootLayout({
                 </h4>
                 <ul style={{ listStyle: "none", display: "grid", gap: "0.6rem", fontSize: "0.9rem" }}>
                   <li>
+                    <a href="/lojas-com-cupom">Lojas com Cupom Shopee</a>
+                  </li>
+                  <li>
                     <a href="/sobre">Sobre Nós</a>
                   </li>
                   <li>
@@ -220,6 +185,7 @@ export default function RootLayout({
                 </ul>
               </div>
             </div>
+            <FooterTrendingSearches />
             <div
               style={{
                 borderTop: "1px solid rgba(148, 163, 184, 0.16)",
@@ -246,6 +212,7 @@ export default function RootLayout({
         </footer>
         <MobileBottomNav />
         <PwaInstallPrompt />
+        <UtmAttributionTracker />
       </body>
     </html>
   );
