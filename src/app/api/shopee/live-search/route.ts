@@ -7,6 +7,7 @@ import {
   filterProductsForSearchQuery,
   getExpandedSearchQueriesForTerm,
   inferCategoryFromQuery,
+  normalizeCategoryText,
 } from "@/lib/categoryRelevance";
 
 export const dynamic = "force-dynamic";
@@ -35,13 +36,15 @@ export async function GET(request: NextRequest) {
   }
 
   const mapShopeeNode = (node: ShopeeProductOffer) => {
-    const priceNum = parseFloat(node.price) || 0;
-    const originalPriceNum = node.priceMax ? parseFloat(node.priceMax) : null;
+    const priceNum = parseFloat(node.priceMin || node.price) || 0;
     const discount =
-      node.priceDiscountRate ||
-      (originalPriceNum && originalPriceNum > priceNum
-        ? Math.round((1 - priceNum / originalPriceNum) * 100)
-        : null);
+      node.priceDiscountRate && node.priceDiscountRate > 0
+        ? Math.min(99, Math.round(node.priceDiscountRate))
+        : null;
+    const originalPriceNum =
+      discount && discount < 99 && priceNum > 0
+        ? +(priceNum / (1 - discount / 100)).toFixed(2)
+        : null;
 
     // Preço e link do Mercado Livre para comparador instantâneo (palavras completas, sem cortar sílabas)
     const cleanWords = (node.productName || "")
@@ -96,48 +99,56 @@ export async function GET(request: NextRequest) {
     };
   };
 
-  // Tentativa 1: Busca ao vivo na Open API da Shopee
+  const inferredCategory = inferCategoryFromQuery(q);
+  const expandedQueries = inferredCategory
+    ? getExpandedSearchQueriesForTerm(q, inferredCategory).slice(0, 3)
+    : [q];
+
+  // Tentativa 1: Busca ao vivo na Open API da Shopee (com tolerância a falha por query)
   try {
-    const inferredCategory = inferCategoryFromQuery(q);
-    const expandedQueries = inferredCategory
-      ? getExpandedSearchQueriesForTerm(q, inferredCategory).slice(0, 3)
-      : [q];
-
-    const result = await searchProductOffers({
-      keyword: expandedQueries[0],
-      sortType: sort,
-      page,
-      limit: Math.min(48, Math.max(limit, 30)),
-    });
-
-    const primaryMapped = (result.nodes || []).map(mapShopeeNode);
-    const primaryNoMismatch = primaryMapped.filter((p) => !p.isCrossPlatformMismatch);
-    let collectedFiltered = filterProductsForSearchQuery(q, primaryNoMismatch);
-    let hasNextPage = Boolean(result.pageInfo?.hasNextPage);
-
-    // Se a query mapeia para uma categoria (ex.: "ferramentas") e o filtro reduziu para poucos itens,
-    // complementa automaticamente com os termos expandidos (ex.: "furadeira parafusadeira", "esmerilhadeira")
     const minTarget = Math.min(limit, 12);
-    if (inferredCategory && collectedFiltered.length < minTarget && expandedQueries.length > 1) {
-      for (const extraKw of expandedQueries.slice(1)) {
-        try {
-          const extraRes = await searchProductOffers({
-            keyword: extraKw,
-            sortType: sort,
-            page,
-            limit: Math.min(36, Math.max(limit, 24)),
-          });
-          if (extraRes.pageInfo?.hasNextPage) hasNextPage = true;
-          const extraMapped = (extraRes.nodes || [])
-            .map(mapShopeeNode)
-            .filter((p) => !p.isCrossPlatformMismatch);
-          const extraFiltered = filterProductsForSearchQuery(q, extraMapped);
-          collectedFiltered = filterProductsForSearchQuery(q, [...collectedFiltered, ...extraFiltered]);
-          if (collectedFiltered.length >= limit) break;
-        } catch {
-          // Mantém resultados já coletados se a query complementar falhar
+    let primaryMapped: ReturnType<typeof mapShopeeNode>[] = [];
+    let primaryNoMismatch: ReturnType<typeof mapShopeeNode>[] = [];
+    let collectedFiltered: ReturnType<typeof mapShopeeNode>[] = [];
+    let hasNextPage = false;
+    let resolvedPage = page;
+    let anySucceeded = false;
+    let lastApiError: unknown = null;
+
+    for (let i = 0; i < expandedQueries.length; i++) {
+      const kw = expandedQueries[i];
+      try {
+        const res = await searchProductOffers({
+          keyword: kw,
+          sortType: sort,
+          page,
+          limit: i === 0 ? Math.min(48, Math.max(limit, 30)) : Math.min(36, Math.max(limit, 24)),
+        });
+        anySucceeded = true;
+        if (res.pageInfo?.page) resolvedPage = res.pageInfo.page;
+        if (res.pageInfo?.hasNextPage) hasNextPage = true;
+
+        const mapped = (res.nodes || []).map(mapShopeeNode);
+        const noMismatch = mapped.filter((p) => !p.isCrossPlatformMismatch);
+        if (primaryMapped.length === 0 && mapped.length > 0) {
+          primaryMapped = mapped;
+          primaryNoMismatch = noMismatch;
         }
+
+        const filtered = filterProductsForSearchQuery(q, noMismatch);
+        collectedFiltered = filterProductsForSearchQuery(q, [...collectedFiltered, ...filtered]);
+
+        if (!inferredCategory || collectedFiltered.length >= (i === 0 ? minTarget : limit)) {
+          break;
+        }
+      } catch (err) {
+        lastApiError = err;
+        console.warn(`[LiveSearch] Query "${kw}" falhou na Shopee API:`, (err as any)?.message);
       }
+    }
+
+    if (!anySucceeded) {
+      throw lastApiError instanceof Error ? lastApiError : new Error("Shopee API indisponível.");
     }
 
     const basePool =
@@ -157,7 +168,7 @@ export async function GET(request: NextRequest) {
       products: sortedProducts,
       total: sortedProducts.length,
       pageInfo: {
-        page: result.pageInfo?.page ?? page,
+        page: resolvedPage,
         limit,
         hasNextPage,
       },
@@ -168,22 +179,50 @@ export async function GET(request: NextRequest) {
 
     // Tentativa 2 (Fallback Instantâneo): Busca no banco local SQLite
     try {
-      const words = q.split(/\s+/).filter(w => w.length > 1);
-      const whereCondition = {
-        AND: words.map(w => ({
-          name: { contains: w }
-        }))
+      const words = q.split(/\s+/).filter((w) => w.length > 1);
+      const strictWhere = {
+        AND: words.map((w) => ({
+          name: { contains: w },
+        })),
       };
 
-      const [localTotal, localProducts] = await Promise.all([
-        prisma.product.count({ where: whereCondition }),
+      let [localTotal, localProducts] = await Promise.all([
+        prisma.product.count({ where: strictWhere }),
         prisma.product.findMany({
-          where: whereCondition,
+          where: strictWhere,
           orderBy: [{ sales: "desc" }, { createdAt: "desc" }],
           skip,
           take: limit,
         }),
       ]);
+
+      // Se o AND rígido zerou (ex.: busca composta 3+ palavras ou sem acento), amplia com OR das queries expandidas
+      if (localProducts.length === 0) {
+        const tokenSet = new Set<string>();
+        for (const phrase of [q, ...expandedQueries]) {
+          for (const rawWord of phrase.split(/\s+/)) {
+            if (rawWord.length >= 3) tokenSet.add(rawWord);
+          }
+          for (const normWord of normalizeCategoryText(phrase).split(" ")) {
+            if (normWord.length >= 3) tokenSet.add(normWord);
+          }
+        }
+        const orTokens = Array.from(tokenSet).slice(0, 12);
+        if (orTokens.length > 0) {
+          const relaxedWhere = {
+            OR: orTokens.map((w) => ({ name: { contains: w } })),
+          };
+          [localTotal, localProducts] = await Promise.all([
+            prisma.product.count({ where: relaxedWhere }),
+            prisma.product.findMany({
+              where: relaxedWhere,
+              orderBy: [{ sales: "desc" }, { createdAt: "desc" }],
+              skip,
+              take: Math.max(limit * 2, 36),
+            }),
+          ]);
+        }
+      }
 
       const rawFormattedLocal = deduplicateSearchResults(
         localProducts

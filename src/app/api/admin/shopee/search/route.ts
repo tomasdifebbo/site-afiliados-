@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { searchProductOffers, ShopeeApiError, type ShopeeProductOffer } from "@/lib/shopee";
 import { prisma } from "@/lib/prisma";
-import { deduplicateProductsByTitle, filterProductsForCategory } from "@/lib/categoryRelevance";
+import {
+  deduplicateProductsByTitle,
+  filterProductsForCategory,
+  filterProductsForSearchQuery,
+  getExpandedSearchQueriesForTerm,
+  inferCategoryFromQuery,
+} from "@/lib/categoryRelevance";
 
 interface CategoryConfig {
   keywords: string[];
@@ -73,7 +79,8 @@ export async function GET(request: NextRequest) {
 
     let candidateKeywords: string[];
     if (isCustomSearch && keyword) {
-      candidateKeywords = [keyword];
+      const inferred = inferCategoryFromQuery(keyword);
+      candidateKeywords = getExpandedSearchQueriesForTerm(keyword, inferred).slice(0, 4);
     } else if (config) {
       candidateKeywords = Array.from(new Set([...(keyword ? [keyword] : []), ...config.keywords]));
     } else {
@@ -82,7 +89,7 @@ export async function GET(request: NextRequest) {
 
     const activeCategoryForFilter = isCustomSearch ? undefined : category;
     const minTargetNodes = Math.min(limit, 12);
-    let collectedNodes: ShopeeProductOffer[] = [];
+    const filteredBatches: ShopeeProductOffer[][] = [];
     let lastPageInfo: { page: number; limit: number; hasNextPage: boolean } = {
       page,
       limit,
@@ -90,23 +97,37 @@ export async function GET(request: NextRequest) {
     };
     let lastError: any = null;
 
+    const perQueryLimit =
+      isCustomSearch && candidateKeywords.length > 1
+        ? Math.min(25, Math.max(12, Math.ceil(limit / 2) + 4))
+        : limit;
+
     for (const kw of candidateKeywords) {
       try {
         const res = await searchProductOffers({
           keyword: kw || undefined,
           sortType,
           page,
-          limit,
+          limit: perQueryLimit,
         });
         if (res.nodes && res.nodes.length > 0) {
-          const filtered = filterProductsForCategory(activeCategoryForFilter, res.nodes);
-          collectedNodes = deduplicateProductsByTitle([...collectedNodes, ...filtered]);
+          const filtered =
+            isCustomSearch && keyword
+              ? filterProductsForSearchQuery(keyword, res.nodes)
+              : filterProductsForCategory(activeCategoryForFilter, res.nodes);
+          if (filtered.length > 0) {
+            filteredBatches.push(filtered);
+          }
           lastPageInfo = {
             page: res.pageInfo?.page ?? page,
             limit: res.pageInfo?.limit ?? limit,
             hasNextPage: Boolean(res.pageInfo?.hasNextPage),
           };
-          if (collectedNodes.length >= minTargetNodes) {
+          const runningTotal = filteredBatches.reduce((sum, b) => sum + b.length, 0);
+          if (!isCustomSearch && runningTotal >= minTargetNodes) {
+            break;
+          }
+          if (isCustomSearch && filteredBatches.length >= 2 && runningTotal >= limit) {
             break;
           }
         }
@@ -116,6 +137,16 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Intercala (round-robin) os lotes quando há múltiplas queries para manter variedade real
+    const interleaved: ShopeeProductOffer[] = [];
+    const maxBatchLen = filteredBatches.reduce((acc, b) => Math.max(acc, b.length), 0);
+    for (let idx = 0; idx < maxBatchLen; idx++) {
+      for (const batch of filteredBatches) {
+        if (batch[idx]) interleaved.push(batch[idx]);
+      }
+    }
+
+    const collectedNodes = deduplicateProductsByTitle(interleaved);
     const finalApiNodes = collectedNodes.slice(0, limit);
 
     if (finalApiNodes.length > 0) {
@@ -202,7 +233,11 @@ export async function GET(request: NextRequest) {
       slug: p.slug,
     }));
 
-    const filteredDbNodes = filterProductsForCategory(activeCategoryForFilter, mappedDbNodes).slice(0, limit);
+    const filteredDbNodes = (
+      isCustomSearch && keyword
+        ? filterProductsForSearchQuery(keyword, mappedDbNodes)
+        : filterProductsForCategory(activeCategoryForFilter, mappedDbNodes)
+    ).slice(0, limit);
 
     if (filteredDbNodes.length > 0) {
       return NextResponse.json({

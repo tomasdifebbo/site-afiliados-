@@ -272,4 +272,40 @@ describe("inferCategoryFromQuery, getExpandedSearchQueriesForTerm e filterProduc
     const filtered = filterProductsForSearchQuery("ferramentas", items);
     expect(filtered.map((i) => i.itemId)).toEqual(["1", "4"]);
   });
+
+  it("infere 'iluminacao' e 'pets' e expande buscas compostas/de nicho sem diluir produto especifico", () => {
+    expect(inferCategoryFromQuery("luminaria led")).toBe("iluminacao");
+    expect(inferCategoryFromQuery("acessorios pet")).toBe("pets");
+    expect(inferCategoryFromQuery("acessorios gamer")).toBe("tecnologia");
+
+    // Iluminação aceita luminárias e rejeita tapete/lençol de casa
+    expect(
+      isProductRelevantToCategory("iluminacao", "Luminária Sensor de Presença LED USB Recarregável")
+    ).toBe(true);
+    expect(isProductRelevantToCategory("iluminacao", "Tapete Felpudo Sala Antiderrapante")).toBe(false);
+
+    // Pets aceita itens de pet e rejeita ferramentas/roupas
+    expect(isProductRelevantToCategory("pets", "Bebedouro Fonte Automático para Gatos e Cachorros")).toBe(true);
+    expect(isProductRelevantToCategory("pets", "Parafusadeira 21V Sem Fio")).toBe(false);
+
+    // Termos compostos de 3+ palavras priorizam queries limpas expandidas
+    const elec = getExpandedSearchQueriesForTerm("eletronicos fone carregador");
+    expect(elec.slice(0, 4)).toEqual(["fone bluetooth", "carregador turbo", "power bank", "smartwatch"]);
+
+    const casa = getExpandedSearchQueriesForTerm("organizador casa limpeza");
+    expect(casa.slice(0, 4)).toEqual(["organizador casa", "mop spray", "aspirador portatil", "cesto organizador"]);
+
+    const beleza = getExpandedSearchQueriesForTerm("beleza skincare escova");
+    expect(beleza.slice(0, 4)).toEqual(["escova secadora", "skincare", "maquiagem", "chapinha secador"]);
+
+    const lum = getExpandedSearchQueriesForTerm("luminaria led");
+    expect(lum[0]).toBe("luminaria led");
+    expect(lum).toContain("luminaria sensor");
+    expect(lum).toContain("abajur led");
+
+    // Produto específico NÃO deve ser diluído
+    expect(getExpandedSearchQueriesForTerm("air fryer")).toEqual(["air fryer"]);
+    expect(getExpandedSearchQueriesForTerm("mop spray")).toEqual(["mop spray"]);
+    expect(getExpandedSearchQueriesForTerm("creatina")).toEqual(["creatina"]);
+  });
 });

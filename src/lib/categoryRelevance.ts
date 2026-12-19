@@ -64,6 +64,18 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
     exclude:
       /\b(calcinha(s)?|cueca(s)?|tanga(s)?|lingerie|chaveiro\s*personalizado|corinthians|flamengo|palmeiras|time\s*do\s*coracao|suplemento|whey|creatina|body\s*bebe|macacao\s*bebe)\b/,
   },
+  iluminacao: {
+    include:
+      /\b(luminaria(s)?|abajur(es)?|fita\s*led|lampada(s)?|sensor\s*(de\s*)?movimento|sensor\s*(de\s*)?presenca|arandela|pendente|lustre|refletor|lanterna|luz\s*noturna|luz\s*(de\s*)?fada|cordao\s*(de\s*)?led|cortina\s*led|ring\s*light|spot\s*led|plafon|projetor\s*galaxia|projetor\s*estrelas|iluminacao|led)\b/,
+    exclude:
+      /\b(calcinha(s)?|cueca(s)?|vestido|tenis|maquiagem|batom|panela|frigideira|suplemento|whey|creatina|furadeira|parafusadeira|tapete|lencol|travesseiro|body\s*bebe|macacao\s*bebe)\b/,
+  },
+  pets: {
+    include:
+      /\b(pet(s)?|cachorro(s)?|cao|caes|gato(s)?|felino|arranhador|coleira|peitoral|guia\s*(para\s*)?(cachorro|cao|gato|pet)|bebedouro\s*(pet|gato|cachorro|fonte)|fonte\s*(para\s*)?gato|comedouro|racao|petisco|tapete\s*higienico|cama\s*(pet|cachorro|gato)|caminha\s*(pet|cachorro|gato)|caixa\s*(de\s*)?areia|areia\s*(para\s*)?gato|bolinha\s*(pet|gato|cachorro)|brinquedo\s*(pet|gato|cachorro)|escova\s*(pet|tira\s*pelos|gato|cachorro)|tosa|shampoo\s*pet)\b/,
+    exclude:
+      /\b(calcinha(s)?|cueca(s)?|vestido|maquiagem|batom|furadeira|parafusadeira|panela|frigideira|suplemento|whey|creatina|body\s*bebe|macacao\s*bebe)\b/,
+  },
   beleza: {
     include:
       /\b(maquiagem|make|batom|gloss|base|corretivo|rimel|mascara\s*cilios|cilios|blush|iluminador|paleta|sombra|pincel|pinceis|esponja\s*maquiagem|skincare|serum|creme|hidratante|protetor\s*solar|sabonete\s*facial|agua\s*micelar|esfoliante|tonico|colageno|acido\s*hialuronico|vitamina\s*c|perfume|colonia|body\s*splash|shampoo|condicionador|mascara\s*capilar|oleo\s*capilar|chapinha|prancha|secador|escova\s*secadora|escova\s*alisadora|modelador|babyliss|unha|unhas|manicure|esmalte|gel\s*uv|cabine\s*led|broca\s*unha|fresa|depilador|aparador|barbeador|maquina\s*cortar\s*cabelo|espelho\s*maquiagem|necessaire|beleza|estetica|massagem\s*facial|gua\s*sha|limpeza\s*de\s*pele)\b/,
@@ -233,16 +245,24 @@ const QUERY_CATEGORY_DETECTORS: ReadonlyArray<{ category: string; pattern: RegEx
     pattern: /\b(academia|fitness|treino|musculacao|halter|whey|creatina|colchonete|pilates|yoga|suplemento)\b/,
   },
   {
+    category: "pets",
+    pattern: /\b(pet(s)?|cachorro(s)?|gato(s)?|arranhador|coleira|comedouro|bebedouro\s*pet|racao)\b/,
+  },
+  {
     category: "natal",
     pattern: /\b(natal|natalin[oa]|pisca\s*pisca|arvore\s*de\s*natal|guirlanda|papai\s*noel)\b/,
   },
   {
-    category: "fone_smart",
-    pattern: /\b(fone\s*bluetooth|smartwatch|smart\s*watch|headset|earbuds|airpods|relogio\s*inteligente)\b/,
+    category: "iluminacao",
+    pattern: /\b(iluminacao|luminaria(s)?|abajur(es)?|fita\s*led|lampada(s)?|arandela|pendente|luz\s*led)\b/,
   },
   {
     category: "tecnologia",
-    pattern: /\b(celular|smartphone|gadget(s)?|carregador|power\s*bank|tecnologia|eletronic[oa](s)?|gamer)\b/,
+    pattern: /\b(gamer|acessorios\s*gamer|celular|smartphone|gadget(s)?|carregador|power\s*bank|tecnologia|eletronic[oa](s)?)\b/,
+  },
+  {
+    category: "fone_smart",
+    pattern: /\b(fone\s*bluetooth|smartwatch|smart\s*watch|headset|earbuds|airpods|relogio\s*inteligente)\b/,
   },
   {
     category: "beleza",
@@ -250,11 +270,11 @@ const QUERY_CATEGORY_DETECTORS: ReadonlyArray<{ category: string; pattern: RegEx
   },
   {
     category: "moda",
-    pattern: /\b(tenis|vestido|bolsa\s*feminina|calcado(s)?|moda|roupa(s)?|jaqueta|moletom)\b/,
+    pattern: /\b(tenis|vestido|bolsa(s)?|mochila(s)?|calcado(s)?|moda|roupa(s)?|jaqueta|moletom)\b/,
   },
   {
     category: "casa",
-    pattern: /\b(organizador(es)?|organizacao|decoracao|limpeza|luminaria|casa|mop|aspirador)\b/,
+    pattern: /\b(organizador(es)?|organizacao|decoracao|limpeza|casa|mop|aspirador)\b/,
   },
 ];
 
@@ -296,29 +316,91 @@ export function inferCategoryFromQuery(query: string): string | undefined {
   return undefined;
 }
 
+const BROAD_NICHE_EXPANSIONS: Record<string, { trigger: RegExp; queries: string[] }> = {
+  ferramentas: {
+    trigger: /\b(ferramenta(s)?|furadeira|parafusadeira|esmerilhadeira|maleta|chave|automotiv[oa])\b/,
+    queries: ["furadeira parafusadeira", "esmerilhadeira", "maleta kit ferramentas", "jogo de chaves catraca"],
+  },
+  iluminacao: {
+    trigger: /\b(iluminacao|luminaria(s)?|abajur|fita\s*led|luz\s*led)\b/,
+    queries: ["luminaria led", "luminaria sensor", "abajur led", "fita led"],
+  },
+  cozinha: {
+    trigger: /\b(cozinha|utensilio(s)?|utilidade(s)?)\b/,
+    queries: ["utensilios cozinha", "pote hermetico", "mini processador", "garrafa termica"],
+  },
+  casa: {
+    trigger: /\b(casa|limpeza|organizacao|organizador(es)?|decoracao)\b/,
+    queries: ["organizador casa", "mop spray", "aspirador portatil", "cesto organizador"],
+  },
+  beleza: {
+    trigger: /\b(beleza|skincare|maquiagem|cuidado(s)?)\b/,
+    queries: ["escova secadora", "skincare", "maquiagem", "chapinha secador"],
+  },
+  tecnologia: {
+    trigger: /\b(eletronic[oa](s)?|tecnologia|gadget(s)?)\b/,
+    queries: ["fone bluetooth", "carregador turbo", "power bank", "smartwatch"],
+  },
+  fone_smart: {
+    trigger: /\b(fone\s*bluetooth|smartwatch|audio|relogio\s*inteligente)\b/,
+    queries: ["fone bluetooth", "smartwatch", "caixa de som bluetooth", "earbuds tws"],
+  },
+  fitness: {
+    trigger: /\b(academia|fitness|treino|saude)\b/,
+    queries: ["academia treino", "garrafa termica", "elastico treino", "colchonete yoga"],
+  },
+  moda: {
+    trigger: /\b(moda|acessorio(s)?|calcado(s)?|mochila\s+bolsa|bolsa\s+mochila)\b/,
+    queries: ["mochila notebook", "bolsa feminina", "tenis casual", "carteira masculina"],
+  },
+  pets: {
+    trigger: /\b(pet(s)?|cachorro(s)?|gato(s)?)\b/,
+    queries: ["acessorios pet", "bebedouro pet", "arranhador gato", "brinquedo cachorro"],
+  },
+};
+
+const SUPPLEMENT_EXPANSION_TRIGGER = /\b(suplemento(s)?|creatina\s+whey|whey\s+creatina|whey\s+suplemento)\b/;
+const GAMER_EXPANSION_TRIGGER = /\b(gamer|acessorios\s+gamer|setup\s+gamer)\b/;
+
 /**
- * Expande um termo de busca livre em consultas complementares de alta relevância
- * (ex.: "kit de ferramentas" também busca furadeira, parafusadeira, esmerilhadeira e maleta de ferramentas).
+ * Expande um termo de busca livre em consultas complementares de alta relevância:
+ * - Mantém termos específicos de produto (ex.: "air fryer", "mop spray") sem diluir.
+ * - Expande termos amplos de nicho ou compostos (3+ palavras) em 3-4 consultas limpas de 1-2 palavras.
  */
 export function getExpandedSearchQueriesForTerm(
   query: string,
   inferredCategory?: string
 ): string[] {
   const trimmed = (query || "").trim();
+  const norm = normalizeCategoryText(trimmed);
   const category = inferredCategory ?? inferCategoryFromQuery(trimmed);
-  const candidates: string[] = [];
+  const meaningfulTokens = norm
+    .split(" ")
+    .filter((w) => w.length >= 3 && !QUERY_MATCH_STOPWORDS.has(w));
 
-  if (trimmed) {
-    candidates.push(trimmed);
+  let expanded: string[] = [];
+  if (SUPPLEMENT_EXPANSION_TRIGGER.test(norm)) {
+    expanded = ["creatina", "whey protein", "coqueteleira", "colageno"];
+  } else if (GAMER_EXPANSION_TRIGGER.test(norm)) {
+    expanded = ["headset gamer", "mouse gamer", "teclado mecanico", "controle bluetooth"];
+  } else if (category && BROAD_NICHE_EXPANSIONS[category]) {
+    const cfg = BROAD_NICHE_EXPANSIONS[category];
+    if (category === "ferramentas" || cfg.trigger.test(norm) || meaningfulTokens.length >= 3) {
+      expanded = cfg.queries;
+    }
   }
 
-  if (category === "ferramentas") {
-    candidates.push(
-      "furadeira parafusadeira",
-      "esmerilhadeira",
-      "maleta kit ferramentas",
-      "jogo de chaves catraca"
-    );
+  const candidates: string[] = [];
+  const isCompoundMultiWord = meaningfulTokens.length >= 3 || /\bgadgets?\b/.test(norm);
+
+  if (isCompoundMultiWord && expanded.length > 0) {
+    // Queries compostas de 3+ palavras (ex.: "eletronicos fone carregador") tendem a restringir demais na Shopee:
+    // prioriza as consultas limpas expandidas primeiro.
+    candidates.push(...expanded);
+    if (trimmed) candidates.push(trimmed);
+  } else {
+    if (trimmed) candidates.push(trimmed);
+    if (expanded.length > 0) candidates.push(...expanded);
   }
 
   const seen = new Set<string>();
