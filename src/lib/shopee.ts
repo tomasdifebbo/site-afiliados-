@@ -217,8 +217,11 @@ export async function searchProductOffers(params: SearchOffersParams): Promise<S
   };
 
   if (params.itemId !== undefined) {
-    const res = await trySequential(kw, params.sortType);
-    if (res) return res;
+    for (let tryIdx = 0; tryIdx < 2; tryIdx++) {
+      if (tryIdx > 0) await pause(350);
+      const res = await trySequential(kw, params.sortType);
+      if (res) return res;
+    }
   } else {
     const sortOrder = Array.from(new Set([params.sortType ?? 2, 2, 1, 5]));
 

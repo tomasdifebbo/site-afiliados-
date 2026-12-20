@@ -6,8 +6,13 @@ import { Metadata } from "next";
 import PriceCompare from "@/components/PriceCompare";
 import ShareButton from "@/components/ShareButton";
 import { detectProductCondition } from "@/lib/productCondition";
-import { searchProductOffers } from "@/lib/shopee";
-import { extractShopeeItemIdFromSlug } from "@/lib/liveProductSlug";
+import { searchProductOffers, type ShopeeProductOffer } from "@/lib/shopee";
+import {
+  extractKeywordFromLiveSlug,
+  extractShopeeItemIdFromSlug,
+} from "@/lib/liveProductSlug";
+
+export const dynamic = "force-dynamic";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://achadinhosdodia.com.br").replace(
   /\/$/,
@@ -35,73 +40,109 @@ interface ResolvedProductDetail {
   isLive: boolean;
 }
 
-const resolveProductDetail = cache(async (rawSlug: string): Promise<ResolvedProductDetail | null> => {
-  const slug = String(rawSlug || "").trim();
-  if (!slug) return null;
+function mapLiveOfferToDetail(node: ShopeeProductOffer, slug: string): ResolvedProductDetail {
+  const parsedPrice = parseFloat(node.priceMin || node.price);
+  const price = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null;
+  const discountRate =
+    node.priceDiscountRate && node.priceDiscountRate > 0
+      ? Math.min(99, Math.round(node.priceDiscountRate))
+      : null;
+  const parsedRating = parseFloat(node.ratingStar);
+  const ratingStar = Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : null;
+  const sales = typeof node.sales === "number" && node.sales > 0 ? node.sales : null;
 
-  const dbBySlug = await prisma.product.findUnique({
-    where: { slug },
-    include: { category: true },
-  });
-  if (dbBySlug) {
-    return { ...dbBySlug, isLive: false };
-  }
+  const facts: string[] = [];
+  if (node.shopName) facts.push(`Vendido por ${node.shopName} na Shopee.`);
+  if (ratingStar) facts.push(`Avaliação ${ratingStar.toFixed(1)} de 5 estrelas.`);
+  if (sales) facts.push(`${sales.toLocaleString("pt-BR")} unidades vendidas registradas.`);
 
-  const itemId = extractShopeeItemIdFromSlug(slug);
-  if (!itemId) return null;
+  return {
+    name: node.productName,
+    slug,
+    description: `${node.productName}. ${facts.join(" ") || "Oferta verificada em tempo real via Shopee Open API."}`.trim(),
+    price,
+    discountRate,
+    imageUrl: node.imageUrl,
+    affiliateLink: node.offerLink || node.productLink,
+    sales,
+    ratingStar,
+    priceUpdatedAt: new Date(),
+    mlPrice: null,
+    mlTitle: null,
+    mlMatchScore: null,
+    mlAffiliateLink: null,
+    mlCheckedAt: null,
+    mlLink: null,
+    category: { name: node.shopName || "Achadinhos Shopee" },
+    isLive: true,
+  };
+}
 
-  const dbByItemId = await prisma.product.findUnique({
-    where: { itemId },
-    include: { category: true },
-  });
-  if (dbByItemId) {
-    return { ...dbByItemId, isLive: false };
-  }
+const resolveProductDetail = cache(
+  async (rawSlug: string, searchQuery?: string): Promise<ResolvedProductDetail | null> => {
+    const slug = String(rawSlug || "").trim();
+    if (!slug) return null;
 
-  try {
-    const res = await searchProductOffers({ itemId, limit: 1 });
-    const node = res.nodes?.[0];
-    if (!node) return null;
+    const dbBySlug = await prisma.product.findUnique({
+      where: { slug },
+      include: { category: true },
+    });
+    if (dbBySlug) {
+      return { ...dbBySlug, isLive: false };
+    }
 
-    const parsedPrice = parseFloat(node.priceMin || node.price);
-    const price = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null;
-    const discountRate =
-      node.priceDiscountRate && node.priceDiscountRate > 0
-        ? Math.min(99, Math.round(node.priceDiscountRate))
-        : null;
-    const parsedRating = parseFloat(node.ratingStar);
-    const ratingStar = Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : null;
-    const sales = typeof node.sales === "number" && node.sales > 0 ? node.sales : null;
+    const itemId = extractShopeeItemIdFromSlug(slug);
+    if (!itemId) return null;
 
-    const facts: string[] = [];
-    if (node.shopName) facts.push(`Vendido por ${node.shopName} na Shopee.`);
-    if (ratingStar) facts.push(`Avaliação ${ratingStar.toFixed(1)} de 5 estrelas.`);
-    if (sales) facts.push(`${sales.toLocaleString("pt-BR")} unidades vendidas registradas.`);
+    const dbByItemId = await prisma.product.findUnique({
+      where: { itemId },
+      include: { category: true },
+    });
+    if (dbByItemId) {
+      return { ...dbByItemId, isLive: false };
+    }
 
-    return {
-      name: node.productName,
-      slug,
-      description: `${node.productName}. ${facts.join(" ") || "Oferta verificada em tempo real via Shopee Open API."}`.trim(),
-      price,
-      discountRate,
-      imageUrl: node.imageUrl,
-      affiliateLink: node.offerLink || node.productLink,
-      sales,
-      ratingStar,
-      priceUpdatedAt: new Date(),
-      mlPrice: null,
-      mlTitle: null,
-      mlMatchScore: null,
-      mlAffiliateLink: null,
-      mlCheckedAt: null,
-      mlLink: null,
-      category: { name: node.shopName || "Achadinhos Shopee" },
-      isLive: true,
-    };
-  } catch {
+    // 1. Tenta busca direta por itemId na Shopee Open API
+    try {
+      const res = await searchProductOffers({ itemId, limit: 1 });
+      const node = res.nodes?.[0];
+      if (node) {
+        return mapLiveOfferToDetail(node, slug);
+      }
+    } catch (err) {
+      console.warn(
+        `[ProductPage] Busca por itemId=${itemId} falhou na Shopee API:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+
+    // 2. Fallback por keyword (extraída do ?q= ou do próprio slug) com match exato de itemId
+    const keywordCandidates = Array.from(
+      new Set(
+        [searchQuery?.trim() || "", extractKeywordFromLiveSlug(slug)]
+          .map((k) => k.trim())
+          .filter((k) => k.length >= 3)
+      )
+    );
+
+    for (const keyword of keywordCandidates) {
+      try {
+        const res = await searchProductOffers({ keyword, sortType: 2, limit: 30 });
+        const exact = (res.nodes || []).find((n) => String(n.itemId) === itemId);
+        if (exact) {
+          return mapLiveOfferToDetail(exact, slug);
+        }
+      } catch (err) {
+        console.warn(
+          `[ProductPage] Fallback keyword="${keyword}" para itemId=${itemId} falhou:`,
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
+
     return null;
   }
-});
+);
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -126,11 +167,11 @@ export default async function ProductPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   const [{ slug }, { q }] = await Promise.all([params, searchParams]);
-  const product = await resolveProductDetail(slug);
+  const backQuery = typeof q === "string" ? q.trim() : "";
+  const product = await resolveProductDetail(slug, backQuery || undefined);
 
   if (!product) notFound();
 
-  const backQuery = typeof q === "string" ? q.trim() : "";
   const backHref = backQuery ? `/busca?q=${encodeURIComponent(backQuery)}` : "/";
   const backLabel = backQuery ? `Voltar para "${backQuery}"` : "Voltar para o Início";
 

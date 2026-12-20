@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildLiveProductSlug,
   buildSearchProductDetailHref,
+  extractKeywordFromLiveSlug,
   extractShopeeItemIdFromSlug,
 } from "../liveProductSlug";
 
@@ -54,5 +55,12 @@ describe("liveProductSlug", () => {
       name: "Barbeador Elétrico",
     });
     expect(noQueryHref).toBe("/produto/barbeador-eletrico-i99887766");
+  });
+
+  it("extrai palavras-chave limpas do slug removendo sufixo -i e fragmentos truncados", () => {
+    expect(
+      extractKeywordFromLiveSlug("maquina-de-cortar-cabelo-dragao-ap-i58203357350")
+    ).toBe("maquina de cortar cabelo dragao");
+    expect(extractKeywordFromLiveSlug("shopee-58203357350")).toBe("");
   });
 });

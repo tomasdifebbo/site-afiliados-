@@ -38,6 +38,32 @@ export function extractShopeeItemIdFromSlug(slug: string): string | null {
   return null;
 }
 
+export function extractKeywordFromLiveSlug(slug: string): string {
+  const stripped = String(slug || "")
+    .trim()
+    .replace(/-i\d{5,}$/, "")
+    .replace(/^shopee-\d{5,}$/i, "")
+    .replace(/^shopee-/i, "")
+    .replace(/^\d{6,}$/, "");
+
+  const tokens = stripped
+    .split(/[^a-zA-Z0-9]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  while (tokens.length > 1) {
+    const last = tokens[tokens.length - 1];
+    if (last.length <= 2 && !/^\d+$/.test(last)) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+
+  return tokens.join(" ");
+}
+
 export function buildSearchProductDetailHref(
   product: {
     slug?: string | null;
