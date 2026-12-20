@@ -31,9 +31,10 @@ describe("shorts_editor", () => {
     expect(longCuts).not.toBeNull();
     expect(longCuts!.length).toBeGreaterThanOrEqual(6);
 
-    // Primeiro corte pula a capa estática e começa já na ação (~28% do vídeo útil)
+    // Primeiro corte pula a capa estática, começa na ação (~28%) e é ágil (<= 1.8s) para retenção imediata
     expect(longCuts![0].sourceStart).toBeGreaterThan(5);
     expect(longCuts![0].zoom).toBeGreaterThan(1.05);
+    expect(longCuts![0].outDuration).toBeLessThanOrEqual(1.8);
 
     for (const seg of longCuts!) {
       expect(seg.sourceStart).toBeGreaterThanOrEqual(0);

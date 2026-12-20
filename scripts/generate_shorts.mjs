@@ -497,11 +497,11 @@ function drawEndCtaCard(ctx, siteUrl, safeZone = PLATFORM_SAFE_ZONES.youtube_sho
 
   const boxX = safeZone.infoX;
   const boxW = W - safeZone.infoX - safeZone.rightInset;
-  const boxY = Math.max(960, safeZone.footerStartY - 240);
-  const boxH = 186;
+  const boxH = 214;
+  const boxY = Math.max(930, safeZone.footerStartY - 262);
   const centerX = boxX + boxW / 2;
 
-  ctx.fillStyle = 'rgba(11, 12, 16, 0.92)';
+  ctx.fillStyle = 'rgba(11, 12, 16, 0.94)';
   roundRect(ctx, boxX, boxY, boxW, boxH, 24);
   ctx.fill();
 
@@ -511,26 +511,34 @@ function drawEndCtaCard(ctx, siteUrl, safeZone = PLATFORM_SAFE_ZONES.youtube_sho
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.font = '900 27px sans-serif';
+  ctx.font = '900 26px sans-serif';
   ctx.fillStyle = WHITE;
-  ctx.fillText('GOSTOU? GARANTA O SEU AGORA!', centerX, boxY + 46);
+  ctx.fillText('GOSTOU? GARANTA O SEU AGORA!', centerX, boxY + 42);
 
   ctx.fillStyle = ORANGE;
-  roundRect(ctx, boxX + 36, boxY + 66, boxW - 72, 60, 30);
+  roundRect(ctx, boxX + 36, boxY + 58, boxW - 72, 56, 28);
   ctx.fill();
 
   ctx.font = '900 24px sans-serif';
   ctx.fillStyle = WHITE;
-  ctx.fillText(safeZone.endCtaButton || 'CLIQUE NO SITE OU 1º COMENTÁRIO', centerX, boxY + 106);
+  ctx.fillText(safeZone.endCtaButton || 'CLIQUE NO SITE OU 1º COMENTÁRIO', centerX, boxY + 95);
 
-  ctx.font = '700 22px sans-serif';
+  ctx.fillStyle = '#EF4444';
+  roundRect(ctx, boxX + 72, boxY + 126, boxW - 144, 42, 21);
+  ctx.fill();
+
+  ctx.font = '900 21px sans-serif';
+  ctx.fillStyle = WHITE;
+  ctx.fillText('INSCREVA-SE PARA ACHADINHOS TODO DIA', centerX, boxY + 154);
+
+  ctx.font = '700 21px sans-serif';
   ctx.fillStyle = '#CBD5E1';
-  ctx.fillText(host, centerX, boxY + 161);
+  ctx.fillText(host, centerX, boxY + 196);
   ctx.textAlign = 'left';
 }
 
 const STATIC_IMAGE_CUTS = [
-  { zoom: 1.08, cx: 0.5, cy: 0.5, zoomDelta: 0.08 },
+  { zoom: 1.14, cx: 0.5, cy: 0.5, zoomDelta: 0.10 },
   { zoom: 1.24, cx: 0.5, cy: 0.42, zoomDelta: 0.06 },
   { zoom: 1.20, cx: 0.5, cy: 0.58, zoomDelta: 0.07 },
   { zoom: 1.30, cx: 0.5, cy: 0.50, zoomDelta: 0.08 },
@@ -884,8 +892,8 @@ export async function generateShorts({
   const benefit = getBenefit(product.name);
 
   const defaultScript = product.isFlashDeal
-    ? `Olha essa oferta relâmpago do ${shortTitle}! ${benefit} Essa promoção vai só até o final do dia, então confira agora. Mas se você chegou tarde, não é problema: o link oficial abre o produto com o preço atualizado!`
-    : `Olha o que esse ${shortTitle} faz na prática! ${benefit} Confira os detalhes completos e o preço atualizado no link oficial.`;
+    ? `${shortTitle} em ação e em oferta relâmpago só até hoje na Shopee! ${benefit} Se chegou depois, o link oficial abre o produto com o preço atualizado. Quer ver mais achadinhos todo dia? Já se inscreve no canal!`
+    : `Olha o ${shortTitle} resolvendo isso na prática em segundos! ${benefit} O link oficial tá no primeiro comentário fixado. Quer ver mais achadinhos todo dia? Já se inscreve no canal!`;
   const rawScript =
     (typeof customScriptText === 'string' && customScriptText.trim()) ||
     (typeof product.scriptText === 'string' && product.scriptText.trim()) ||
@@ -1040,7 +1048,7 @@ export async function generateShorts({
 
     filterComplex.push(
       `[vid_full][${overlayBaseIdx}:v]overlay=0:0[with_base]`,
-      `[with_base][${overlayBaseIdx + 1}:v]overlay=0:0:enable='between(t,0,3.2)'[with_hook]`,
+      `[with_base][${overlayBaseIdx + 1}:v]overlay=0:0:enable='between(t,0,2.6)'[with_hook]`,
       `[with_hook][${overlayBaseIdx + 2}:v]overlay=0:0:enable='gte(t,${ctaStart})'[vout]`
     );
 

@@ -63,6 +63,16 @@ const CATEGORY_SEARCH_CONFIG: Record<string, CategoryConfig> = {
     keywords: ["academia", "garrafa termica", "suplemento"],
     dbSlugs: ["saude", "calcados-masculinos", "calcados-femininos"],
   },
+  techzone: {
+    keywords: [
+      "mini bomba de ar portatil",
+      "ventilador pescoco portatil",
+      "fechadura digital biometrica",
+      "lanterna led camping solar",
+      "torneira articulada giratoria",
+    ],
+    dbSlugs: ["celulares---gadgets", "casa---eletro", "eletrodomesticos"],
+  },
 };
 
 export async function GET(request: NextRequest) {

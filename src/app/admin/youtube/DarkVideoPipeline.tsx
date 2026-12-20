@@ -67,6 +67,23 @@ interface YouTubeAchadinhoVideo {
   products: (ProductItem & { mentionedAs?: string; matchType?: "link" | "keyword" })[];
 }
 
+interface TechZoneVideoSummary {
+  videoId: string;
+  title: string;
+  url: string;
+  thumbnail: string;
+  publishedAt?: string;
+  mentions: number;
+  products: (ProductItem & {
+    mentionedAs?: string;
+    matchType?: "link" | "keyword";
+    techzoneVideoId?: string;
+    techzoneVideoTitle?: string;
+    techzoneProductName?: string;
+    shopeeQueryUsed?: string;
+  })[];
+}
+
 interface SavedVideo {
   id: string;
   productName: string;
@@ -85,6 +102,7 @@ const TRENDING_TABS = [
   { id: "flash_deals", label: "⚡ Ofertas Relâmpago", keyword: "" },
   { id: "most_clicked", label: "📈 Mais Clicados do Site", keyword: "" },
   { id: "youtube", label: "▶️ Achadinhos do YouTube", keyword: "" },
+  { id: "techzone", label: "🤖 Produtos TechZone", keyword: "" },
   { id: "top_geral", label: "🔥 Top Mais Vendidos Shopee", keyword: "" },
   { id: "natal", label: "🎄 Natal & Decoração", keyword: "pisca pisca natal" },
   { id: "tecnologia", label: "📱 Tecnologia & Eletrônicos", keyword: "celular" },
@@ -188,6 +206,15 @@ export function DarkVideoPipeline({
   const [ytOnlyRecent, setYtOnlyRecent] = useState(true);
   const [ytCategory, setYtCategory] = useState("todos");
   const [ytSort, setYtSort] = useState<YtSortMode>("padrao");
+
+  // ── Produtos TechZone (@techzone3887) ──
+  const [techzoneVideos, setTechzoneVideos] = useState<TechZoneVideoSummary[]>([]);
+  const [techzoneNodes, setTechzoneNodes] = useState<
+    (ProductItem & { mentionedAs?: string; matchType?: "link" | "keyword"; techzoneVideoId?: string })[]
+  >([]);
+  const [loadingTechzone, setLoadingTechzone] = useState(false);
+  const [techzoneError, setTechzoneError] = useState<string | null>(null);
+  const [techzoneChannelUrl, setTechzoneChannelUrl] = useState("https://www.youtube.com/@techzone3887");
 
   // Sentinel ref para IntersectionObserver (Rolagem Infinita)
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -552,6 +579,10 @@ export function DarkVideoPipeline({
       fetchYouTubeAchadinhos();
       return;
     }
+    if (tab.id === "techzone") {
+      fetchTechZoneProducts(false);
+      return;
+    }
     if (tab.id === "most_clicked") {
       fetchMostClickedProducts(mostClickedDays);
       return;
@@ -561,6 +592,29 @@ export function DarkVideoPipeline({
       return;
     }
     fetchTrendingProducts(tab.keyword, 1, false, tab.id);
+  };
+
+  // Busca vídeos do canal TechZone (@techzone3887) e localiza produtos equivalentes na Shopee
+  const fetchTechZoneProducts = async (force = false) => {
+    setLoadingTechzone(true);
+    setTechzoneError(null);
+    try {
+      const res = await fetch(`/api/admin/youtube/techzone?maxVideos=5&force=${force ? "1" : "0"}`);
+      const data = await safeResponseJson(res);
+      if (!res.ok || !data.success) throw new Error(data.error || `Erro ${res.status}`);
+      setTechzoneVideos(data.videos || []);
+      setTechzoneNodes(data.nodes || []);
+      if (data.channelUrl) setTechzoneChannelUrl(data.channelUrl);
+      if (!data.videos?.length && !data.nodes?.length) {
+        setTechzoneError("Nenhum produto TechZone encontrado no momento. Clique em Atualizar Canal para tentar novamente.");
+      }
+    } catch (e: any) {
+      setTechzoneVideos([]);
+      setTechzoneNodes([]);
+      setTechzoneError(e?.message || "Erro ao analisar o canal TechZone.");
+    } finally {
+      setLoadingTechzone(false);
+    }
   };
 
   // Busca vídeos de achadinhos no YouTube e identifica os produtos da Shopee citados
@@ -1665,6 +1719,146 @@ export function DarkVideoPipeline({
                 </div>
               )}
             </div>
+          ) : activeTab === "techzone" ? (
+            <div>
+              <div
+                style={{
+                  background: "linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #7c2d12 100%)",
+                  borderRadius: "16px",
+                  padding: "16px 20px",
+                  marginBottom: "1.25rem",
+                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <div
+                    style={{
+                      background: "linear-gradient(135deg, #ff5722, #f59e0b)",
+                      width: "44px",
+                      height: "44px",
+                      borderRadius: "12px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: "1.35rem",
+                      flexShrink: 0,
+                    }}
+                  >
+                    🤖
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 900, fontSize: "1rem" }}>
+                      Produtos TechZone (@techzone3887)
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
+                      Analisa os vídeos reais de gadgets e invenções do canal TechZone e localiza os produtos equivalentes na Shopee com seu link de afiliado.
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <a
+                    href={techzoneChannelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      background: "rgba(255,255,255,0.12)",
+                      border: "1px solid rgba(255,255,255,0.22)",
+                      color: "#fff",
+                      padding: "8px 12px",
+                      borderRadius: "10px",
+                      fontSize: "0.78rem",
+                      fontWeight: 700,
+                      textDecoration: "none",
+                    }}
+                  >
+                    📺 Abrir Canal
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => fetchTechZoneProducts(true)}
+                    disabled={loadingTechzone}
+                    style={{
+                      background: "#FF5722",
+                      border: "none",
+                      color: "#fff",
+                      padding: "8px 14px",
+                      borderRadius: "10px",
+                      fontWeight: 800,
+                      fontSize: "0.78rem",
+                      cursor: loadingTechzone ? "not-allowed" : "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                    }}
+                  >
+                    <RefreshCw size={14} className={loadingTechzone ? "animate-spin" : ""} />
+                    {loadingTechzone ? "Analisando..." : "Atualizar Canal"}
+                  </button>
+                </div>
+              </div>
+
+              {loadingTechzone ? (
+                <div style={{ textAlign: "center", padding: "3.5rem 1rem", color: "#64748b" }}>
+                  <RefreshCw size={28} className="animate-spin" style={{ margin: "0 auto 12px auto", color: "#FF5722" }} />
+                  Analisando vídeos do canal @techzone3887 e localizando os gadgets na Shopee...
+                </div>
+              ) : techzoneError ? (
+                <div style={{ textAlign: "center", padding: "2.5rem 1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "14px", color: "#991b1b", fontWeight: 700 }}>
+                  {techzoneError}
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+                  {techzoneVideos
+                    .filter((v) => v.products.length > 0)
+                    .map((v) => (
+                      <div key={v.videoId} style={{ border: "1px solid #e2e8f0", borderRadius: "18px", padding: "1rem", background: "#fafafa" }}>
+                        <div style={{ display: "flex", gap: "14px", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap" }}>
+                          <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ position: "relative", flexShrink: 0 }}>
+                            <img src={v.thumbnail} alt="" style={{ width: "160px", height: "90px", objectFit: "cover", borderRadius: "10px", display: "block" }} />
+                            <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                              <span style={{ background: "rgba(255,0,0,0.9)", borderRadius: "8px", padding: "4px 10px", display: "flex" }}>
+                                <Play size={14} fill="#fff" color="#fff" />
+                              </span>
+                            </span>
+                          </a>
+                          <div style={{ flex: 1, minWidth: "220px" }}>
+                            <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 800, fontSize: "0.95rem", color: "#0f172a", textDecoration: "none", lineHeight: 1.35, display: "block" }}>
+                              {v.title}
+                            </a>
+                            <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "4px" }}>
+                              📺 TechZone (@techzone3887)
+                            </div>
+                            <div style={{ marginTop: "6px", display: "inline-block", background: "#dcfce7", color: "#15803d", fontSize: "0.72rem", fontWeight: 800, padding: "2px 10px", borderRadius: "999px" }}>
+                              ✅ {v.products.length} produtos localizados na Shopee (de {v.mentions} gadgets citados)
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "1rem" }}>
+                          {v.products.map((p, idx) => renderProductCard(p, `tz-${v.videoId}-${p.itemId || idx}-${idx}`))}
+                        </div>
+                      </div>
+                    ))}
+
+                  {techzoneNodes.filter((n) => n.techzoneVideoId === "curated").length > 0 && (
+                    <div style={{ border: "1px solid #e2e8f0", borderRadius: "18px", padding: "1rem", background: "#fafafa" }}>
+                      <div style={{ fontWeight: 900, fontSize: "0.92rem", color: "#0f172a", marginBottom: "0.85rem" }}>
+                        ⚡ Outros Gadgets Estilo TechZone Localizados na Shopee
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "1rem" }}>
+                        {techzoneNodes
+                          .filter((n) => n.techzoneVideoId === "curated")
+                          .map((p, idx) => renderProductCard(p, `tz-curated-${p.itemId || idx}-${idx}`))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ) : loadingProducts ? (
             <div style={{ textAlign: "center", padding: "4rem", color: "#64748b" }}>
               <RefreshCw size={28} className="animate-spin" style={{ margin: "0 auto 12px auto", color: "#FF5722" }} />
@@ -1681,7 +1875,7 @@ export function DarkVideoPipeline({
           )}
 
           {/* Sentinel e Indicador para Rolagem Infinita Automática */}
-          {activeTab !== "youtube" && !loadingProducts && trendingProducts.length > 0 && (
+          {activeTab !== "youtube" && activeTab !== "techzone" && !loadingProducts && trendingProducts.length > 0 && (
             <div
               ref={sentinelRef}
               style={{

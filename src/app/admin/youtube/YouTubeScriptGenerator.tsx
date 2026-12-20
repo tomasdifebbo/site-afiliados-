@@ -1362,6 +1362,7 @@ export function YouTubeScriptGenerator({
                 style={{ width: "100%", padding: "0.65rem 1rem", borderRadius: "12px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
               >
                 <option value="smart">✨ Inteligente (IA escolhe um gênero vencedor do dia)</option>
+                <option value="techzone">🤖 Produtos TechZone (Invenções & Gadgets Virais)</option>
                 <option value="natal">🎄 Natal & Decoração Festiva</option>
                 <option value="cozinha">🍳 Casa, Cozinha & Utensílios Práticos</option>
                 <option value="tecnologia">📱 Tecnologia & Gadgets Inteligentes</option>
@@ -2336,6 +2337,7 @@ export function YouTubeScriptGenerator({
                           }}
                         >
                           <option value="" disabled>🎯 Trocar por nicho...</option>
+                          <option value="techzone">🤖 Produtos TechZone</option>
                           <option value="natal">🎄 Natal & Decoração</option>
                           <option value="cozinha">🍳 Cozinha & Utensílios</option>
                           <option value="tecnologia">📱 Tecnologia & Gadgets</option>

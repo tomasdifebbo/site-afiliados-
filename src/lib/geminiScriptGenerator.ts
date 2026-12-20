@@ -86,7 +86,7 @@ const STYLE_SPECS: Record<ScriptStyle, { label: string; guidance: string; hookDe
   oferta: {
     label: "Oferta e oportunidade",
     guidance: "Destaque o custo-benefício e a oportunidade atual sem inventar descontos nem mencionar preço em reais na narração.",
-    hookDefault: "ACHADINHO EM DESTAQUE!",
+    hookDefault: "RESOLVE NA HORA!",
   },
 };
 
@@ -151,16 +151,16 @@ function fallbackScript(product: ScriptProductInput): GeneratedScriptResult {
   let hook: string;
   let problem: string;
   if (isFlashDeal) {
-    hook = `Olha essa oferta relâmpago do ${shortName} funcionando na prática!`;
-    problem = `Quem procura praticidade em ${cat} precisa agir rápido quando aparece uma condição temporária assim.`;
+    hook = `${shortName} em ação e em oferta relâmpago só até hoje na Shopee!`;
+    problem = `Quem precisa de praticidade em ${cat} aproveita rápido quando surge uma condição temporária assim.`;
   } else if (style === "curiosidade") {
-    hook = `Repara no detalhe inteligente que faz o ${shortName} chamar atenção no uso diário.`;
-    problem = `Muita gente ainda perde tempo improvisando em ${cat} sem saber que existe uma opção simples assim.`;
+    hook = `Esse detalhe do ${shortName} muda totalmente o jeito de resolver ${cat}!`;
+    problem = `Muita gente ainda perde tempo improvisando sem saber que existe uma solução simples assim.`;
   } else if (style === "oferta") {
-    hook = `Se você acompanha oportunidades reais em ${cat}, vale olhar o ${shortName} de perto.`;
-    problem = `Encontrar um item útil e com bom equilíbrio entre qualidade e custo exige filtrar bem o que realmente vale a pena.`;
+    hook = `${shortName} funcionando na prática e com custo-benefício que surpreende em ${cat}!`;
+    problem = `Encontrar um item útil e com bom equilíbrio entre qualidade e custo exige filtrar o que funciona de verdade.`;
   } else {
-    hook = `Olha na prática o que o ${shortName} entrega em poucos segundos.`;
+    hook = `Olha o ${shortName} resolvendo na hora o que antes dava trabalho em ${cat}!`;
     problem = `Na rotina de ${cat}, tarefas repetitivas ficam bem mais simples com a ferramenta certa.`;
   }
 
@@ -176,7 +176,7 @@ function fallbackScript(product: ScriptProductInput): GeneratedScriptResult {
     ? `Essa promoção relâmpago vai só até o final do dia, mas se você chegou tarde, não é problema: o mesmo link oficial abre o produto com o preço atualizado no primeiro comentário fixado.`
     : `Para conferir o preço atualizado, frete e cupons disponíveis hoje, abra o link oficial no primeiro comentário fixado ou no nosso site.`;
 
-  const closing = `Salva esse vídeo para não perder depois e acompanha o canal para os próximos achadinhos testados.`;
+  const closing = `Quer ver mais achadinhos todo dia? Já se inscreve no canal e salva esse vídeo para não perder depois.`;
 
   const blocks: ScriptBlocks =
     formatType === "shorts_15"
@@ -186,7 +186,7 @@ function fallbackScript(product: ScriptProductInput): GeneratedScriptResult {
           demonstration: `Na prática, o ${shortName} resolve rápido sua rotina em ${cat}.`,
           benefits: verifiedProof ? `Dados reais do anúncio: ${verifiedProof}.` : "",
           cta: `Confere o valor atualizado no link do primeiro comentário fixado.`,
-          closing: `Salva o vídeo para consultar depois.`,
+          closing: `Quer mais achadinhos todo dia? Já se inscreve no canal.`,
         }
       : { hook, problem, demonstration, benefits, cta, closing };
 
@@ -211,6 +211,7 @@ function fallbackScript(product: ScriptProductInput): GeneratedScriptResult {
 🔄 Chegou depois? O link abaixo abre o produto com o preço atualizado:
 👉 ${targetLink}
 
+🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!
 💬 Abra o link no comentário fixado para conferir!
 ⚠️ Indicação oficial de afiliado. Preços e estoque atualizados em tempo real na Shopee.
 
@@ -221,6 +222,7 @@ ${proofCaptionLine}
 💸 Confira o preço atualizado e cupons no link oficial:
 👉 ${targetLink}
 
+🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!
 💬 Comente "QUERO" para receber o link direto!
 ⚠️ Indicação oficial de afiliado. Preços e estoque podem variar a qualquer momento.
 
@@ -230,11 +232,13 @@ ${proofCaptionLine}
     ? `⚡ OFERTA RELÂMPAGO (ATÉ O FINAL DO DIA) + PREÇO ATUALIZADO:
 👉 ${targetLink}
 
-⏰ Se a promoção relâmpago já acabou quando você chegou, esse mesmo link já abre o produto com o preço atualizado na Shopee!`
+⏰ Se a promoção relâmpago já acabou quando você chegou, esse mesmo link já abre o produto com o preço atualizado na Shopee!
+🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!`
     : `🔥 LINK OFICIAL COM PREÇO ATUALIZADO E CUPOM:
 👉 ${targetLink}
 
 📦 Confira as fotos reais dos compradores e o valor de hoje na Shopee!
+🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!
 💬 Comente "QUERO" para receber novos achadinhos em primeira mão!`;
 
   const viralTitles = isFlashDeal
@@ -340,14 +344,14 @@ REGRAS DE OURO PARA ALTA RETENÇÃO E CONFIABILIDADE:
 1. PROIBIDO inventar números, descontos, promessas milagrosas ou avaliações não confirmadas nos dados acima.
 2. PROIBIDO falar valor em reais (R$) no roteiro falado! O preço fica apenas no link atualizado.
 3. ESTRUTURA EM 6 BLOCOS ("blocks") QUE JUNTOS FORMAM A NARRAÇÃO ("script"):
-   - "hook": Gancho inicial direto de 2-3s (sem clichês como "Cansado de...?" ou "Você sabia...?").
-   - "problem": Apresentação breve do problema real do cotidiano.
+   - "hook": Gancho IMEDIATO no primeiro segundo (0–2s, máximo 14 palavras) mostrando o produto em uso ou resolvendo o problema real na hora. PROIBIDO usar introduções lentas ou genéricas ("Fala pessoal", "Hoje eu vou mostrar", "Se você acompanha...", "Olha esse achadinho", "Cansado de...?", "Você sabia...?").
+   - "problem": Apresentação breve e direta do problema real do cotidiano.
    - "demonstration": Demonstração prática de como o produto funciona.
    - "benefits": Benefícios reais e verificáveis baseados apenas nos dados informados.
    - "cta": Chamada para ação natural direcionando ao link no 1º comentário fixado / site / bio.
-   - "closing": Encerramento natural e curto.
+   - "closing": Encerramento curto com chamada rápida e natural para inscrição no canal (ex.: "Quer ver mais achadinhos todo dia? Já se inscreve no canal!").
 4. O texto será lido por uma voz neural com música suave de fundo. NÃO use emojis, nem marcações como [música] ou [vídeo], e prefira português natural sem anglicismos difíceis.
-5. GANCHO VISUAL DE TELA ("hookLabel") — ATÉ 24 CARACTERES SEM EMOJI em CAIXA ALTA.
+5. GANCHO VISUAL DE TELA ("hookLabel") — ATÉ 24 CARACTERES SEM EMOJI em CAIXA ALTA focado na ação ou resultado imediato (ex.: "SECA SEM ODOR NA HORA", "RESOLVE EM SEGUNDOS", "TRANSFORMA NA HORA"), nunca rótulos genéricos.
 6. "promoAdTitle" (até 45 chars, sem hashtags/emojis) e "promoAdText" (até 85 chars).
 7. "pinnedComment" com o link oficial (${product.maskedUrl || "link na bio"}).
 8. "viralTitles" (3 títulos claros com nome do produto + utilidade), "caption", "hashtags" e "tags" (10 a 14 termos sem "#").

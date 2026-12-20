@@ -1091,64 +1091,179 @@ export async function renderOutroCanvas(canal, siteUrl, logoImg = null, total = 
   return canvas;
 }
 
+function selectThumbnailHeroProduct(products) {
+  const withImg = (products || []).filter((p) => p && p._img);
+  if (withImg.length === 0) return products?.[0] || null;
+
+  const qualityPool = withImg.filter(
+    (p) => (Number(p.price) || 0) >= 12 && !/gancho|cola|adesivo/i.test(p.name || '')
+  );
+  const pool = qualityPool.length > 0 ? qualityPool : withImg;
+  return [...pool].sort((a, b) => (Number(b.sales) || 0) - (Number(a.sales) || 0))[0] || withImg[0];
+}
+
+function extractShortThumbCategory(categoria) {
+  const cleaned = stripEmojis(categoria || 'ACHADINHOS')
+    .replace(/^\s*(?:top\s+)?\d+\s*/i, '')
+    .replace(/\b(?:melhores|super|imperd[ií]veis|virais|achadinhos|ofertas|rel[aâ]mpago|da|na|do|de|shopee|que|valem|a|pena|facilitam|vida)\b/gi, ' ')
+    .replace(/[&\-–—:|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const words = (cleaned || 'ACHADINHOS').split(/\s+/).filter(Boolean).slice(0, 3);
+  return words.join(' ').toUpperCase();
+}
+
+function drawStrokedWrappedLines(ctx, text, x, startY, maxWidth, lineHeight, maxLines, strokeWidth = 8) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = w;
+      if (lines.length >= maxLines) break;
+    } else {
+      line = test;
+    }
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#09090B';
+  ctx.lineWidth = strokeWidth;
+  lines.forEach((ln, idx) => {
+    const y = startY + idx * lineHeight;
+    ctx.strokeText(ln, x, y);
+    ctx.fillText(ln, x, y);
+  });
+  return startY + lines.length * lineHeight;
+}
+
 function renderThumbnailCanvas(products, categoria, logoImg) {
   const TW = 1280, TH = 720;
   const canvas = createCanvas(TW, TH);
   const ctx = canvas.getContext('2d');
 
-  const grad = ctx.createLinearGradient(0, 0, TW, TH);
-  grad.addColorStop(0, '#0b1224');
-  grad.addColorStop(0.55, '#1e1b4b');
-  grad.addColorStop(1, '#7c2d12');
-  ctx.fillStyle = grad;
+  // 1. Fundo de alto contraste: preto profundo à esquerda + brilho radial quente atrás do produto
+  ctx.fillStyle = '#09090B';
   ctx.fillRect(0, 0, TW, TH);
 
-  const heroMain = products[products.length - 1]?._img || products[0]?._img;
-  const heroSub = products[1]?._img || products[0]?._img;
+  const glow = ctx.createRadialGradient(950, 360, 40, 950, 360, 560);
+  glow.addColorStop(0, 'rgba(250, 204, 21, 0.92)');
+  glow.addColorStop(0.45, 'rgba(255, 87, 34, 0.72)');
+  glow.addColorStop(0.85, 'rgba(124, 45, 18, 0.35)');
+  glow.addColorStop(1, 'rgba(9, 9, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, TW, TH);
+
+  // Vinheta escura na metade esquerda para máxima legibilidade do texto no celular
+  const leftMask = ctx.createLinearGradient(0, 0, 700, 0);
+  leftMask.addColorStop(0, 'rgba(9, 9, 11, 0.98)');
+  leftMask.addColorStop(0.75, 'rgba(9, 9, 11, 0.88)');
+  leftMask.addColorStop(1, 'rgba(9, 9, 11, 0)');
+  ctx.fillStyle = leftMask;
+  ctx.fillRect(0, 0, 720, TH);
+
+  // 2. Produto principal gigante e limpo à direita (sem segundo círculo poluindo)
+  const heroProduct = selectThumbnailHeroProduct(products);
+  const heroMain = heroProduct?._img || null;
+  const cardX = 660, cardY = 44, cardW = 576, cardH = 632, cardR = 32;
 
   if (heroMain) {
-    ctx.save(); roundRect(ctx, 730, 56, 494, 608, 28); ctx.clip();
-    const s = Math.max(494 / heroMain.width, 608 / heroMain.height);
-    ctx.drawImage(heroMain, 730 + (494 - heroMain.width * s) / 2, 56 + (608 - heroMain.height * s) / 2, heroMain.width * s, heroMain.height * s);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetX = -6;
+    ctx.shadowOffsetY = 14;
+    ctx.fillStyle = '#FFFFFF';
+    roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = AMBER; ctx.lineWidth = 8; roundRect(ctx, 730, 56, 494, 608, 28); ctx.stroke();
-  }
-  if (heroSub && heroSub !== heroMain) {
-    const cx = 740, cy = 540, sz = 190;
-    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, sz / 2, 0, Math.PI * 2); ctx.clip();
-    const s = Math.max(sz / heroSub.width, sz / heroSub.height);
-    ctx.drawImage(heroSub, cx - (heroSub.width * s) / 2, cy - (heroSub.height * s) / 2, heroSub.width * s, heroSub.height * s);
+
+    ctx.save();
+    roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.clip();
+    const pad = 20;
+    const scale = Math.min((cardW - pad * 2) / heroMain.width, (cardH - pad * 2) / heroMain.height);
+    const drawW = heroMain.width * scale;
+    const drawH = heroMain.height * scale;
+    ctx.drawImage(
+      heroMain,
+      cardX + (cardW - drawW) / 2,
+      cardY + (cardH - drawH) / 2,
+      drawW,
+      drawH
+    );
     ctx.restore();
-    ctx.strokeStyle = WHITE; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(cx, cy, sz / 2, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 10;
+    roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.stroke();
   }
 
-  drawCircularLogo(ctx, logoImg, 108, 102, 104, true);
-  ctx.fillStyle = ORANGE; roundRect(ctx, 180, 72, 340, 58, 29); ctx.fill();
-  ctx.font = '900 28px sans-serif'; ctx.fillStyle = WHITE; ctx.textAlign = 'center';
-  ctx.fillText('ACHADINHOS SHOPEE', 180 + 170, 111);
-
-  ctx.textAlign = 'left';
-  ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
-  ctx.font = '900 118px sans-serif'; ctx.fillStyle = AMBER;
-  ctx.fillText(`TOP ${products.length}`, 54, 280);
-
-  const catWords = stripEmojis(categoria || 'ACHADINHOS').toUpperCase().split(/\s+/).slice(0, 4).join(' ');
-  ctx.font = '900 66px sans-serif'; ctx.fillStyle = WHITE;
-  wrapText(ctx, catWords, 54, 362, 620, 76, 2);
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-
-  const minPrice = [...products].map((p) => Number(p.price)).filter((n) => n > 0).sort((a, b) => a - b)[0];
-  const priceLabel = minPrice ? `A PARTIR DE ${formatBRL(minPrice)}!` : 'OFERTAS VERIFICADAS!';
-  ctx.fillStyle = EMERALD;
-  roundRect(ctx, 54, 502, 578, 94, 22);
+  // 3. Bloco 1 (Topo): Logo discreto + Pill compacta SHOPEE
+  const pillX = logoImg ? 156 : 52;
+  if (logoImg) {
+    drawCircularLogo(ctx, logoImg, 96, 88, 84, false);
+  }
+  ctx.fillStyle = '#FF5722';
+  roundRect(ctx, pillX, 58, 224, 60, 30);
   ctx.fill();
-  ctx.strokeStyle = WHITE; ctx.lineWidth = 4; ctx.stroke();
-  ctx.font = '900 40px sans-serif'; ctx.fillStyle = '#042f2e'; ctx.textAlign = 'center';
-  ctx.fillText(priceLabel, 54 + 289, 564);
+  ctx.font = '900 32px sans-serif';
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'center';
+  ctx.fillText('SHOPEE', pillX + 112, 99);
 
+  // 4. Bloco 2 (Headline gigante): TOP N + Categoria curta
   ctx.textAlign = 'left';
-  ctx.font = '800 27px sans-serif'; ctx.fillStyle = '#fde68a';
-  ctx.fillText(`VÍDEOS REAIS • O #${products.length} SURPREENDE!`, 54, 650);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+  ctx.shadowBlur = 20;
+  ctx.shadowOffsetY = 8;
+
+  ctx.font = '900 132px sans-serif';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#09090B';
+  ctx.lineWidth = 12;
+  ctx.fillStyle = '#FACC15';
+  const topLabel = `TOP ${products.length}`;
+  ctx.strokeText(topLabel, 50, 286);
+  ctx.fillText(topLabel, 50, 286);
+
+  const catWords = extractShortThumbCategory(categoria);
+  ctx.font = '900 68px sans-serif';
+  ctx.fillStyle = WHITE;
+  drawStrokedWrappedLines(ctx, catWords, 52, 378, 570, 78, 2, 10);
+  ctx.restore();
+
+  // 5. Bloco 3 (Badge de preço em alto contraste, legível no celular)
+  const minPrice = [...products].map((p) => Number(p.price)).filter((n) => n > 0).sort((a, b) => a - b)[0];
+  const priceLabel = minPrice ? `A PARTIR DE ${formatBRL(minPrice)}` : 'OFERTAS SHOPEE';
+  const badgeX = 52, badgeY = 556, badgeW = 556, badgeH = 104;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = '#22C55E';
+  roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 24);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = WHITE;
+  ctx.lineWidth = 5;
+  roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 24);
+  ctx.stroke();
+
+  ctx.font = '900 42px sans-serif';
+  ctx.fillStyle = '#09090B';
+  ctx.textAlign = 'center';
+  ctx.fillText(priceLabel, badgeX + badgeW / 2, badgeY + 67);
+  ctx.textAlign = 'left';
+
   return canvas;
 }
 
@@ -1383,7 +1498,7 @@ function buildSceneScripts({ products, categoria, canal, customScriptTexts, incl
       ? `Fechando a nossa lista com o ${shortTitle}.`
       : openers[i % openers.length](shortTitle);
     const midRoll = num === midIdx
-      ? ` Aproveita que chegamos na metade e comenta qual desses ${midIdx} primeiros você mais curtiu.`
+      ? ` Aproveita que chegamos na metade: quer ver mais achadinhos todo dia? Já se inscreve no canal e comenta qual desses ${midIdx} primeiros você mais curtiu.`
       : '';
     let closer = '';
     if (num === 1) {

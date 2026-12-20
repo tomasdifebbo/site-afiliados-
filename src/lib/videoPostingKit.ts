@@ -170,6 +170,7 @@ export function buildShortsPostingKit(input: {
     ``,
     `📦 Confira as fotos reais dos compradores e o valor promocional de hoje na Shopee!`,
     `🌐 Mais ofertas relâmpago ao vivo: ${siteUrl}`,
+    `🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!`,
     `💬 Comente "QUERO" para receber novos achadinhos em primeira mão!`,
   ].join("\n");
 
@@ -183,6 +184,7 @@ export function buildShortsPostingKit(input: {
     `💸 Confira o preço atualizado e cupons no link oficial:`,
     `👉 ${maskedLink}`,
     ``,
+    `🔔 Quer ver mais achadinhos todo dia? Já se inscreve no canal!`,
     `💬 Comente "QUERO" ou clique no link do primeiro comentário fixado!`,
     `⚠️ Indicação oficial de afiliado. Preços e estoque podem variar na Shopee.`,
     ``,

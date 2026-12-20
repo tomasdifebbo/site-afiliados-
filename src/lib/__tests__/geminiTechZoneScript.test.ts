@@ -55,6 +55,10 @@ describe("geminiTechZoneScript anti-repetition", () => {
     expect(combined).toMatch(/solar/);
     expect(combined).toMatch(/rgb/);
     expect(combined).toMatch(/usb|bateria/);
+
+    // Chamada natural para inscrição presente no mid-roll (item 5 de 10) e no encerramento
+    expect(res.items[4].narration.toLowerCase()).toContain("inscreve");
+    expect(res.outroNarration.toLowerCase()).toContain("inscreve");
   });
 
   it("detectProductFeatureAngle differentiates subtypes inside the same niche", () => {

@@ -66,4 +66,25 @@ describe("geminiScriptGenerator (6 blocos, 5 formatos, 3 estilos e dados reais)"
     expect(resolveScriptStyle("oferta")).toBe("oferta");
     expect(resolveScriptStyle("qualquer")).toBe("demonstracao");
   });
+
+  it("usa gancho imediato sem intro lenta e inclui CTA natural de inscricao em shorts_30 e shorts_15", async () => {
+    const res30 = await generateProductScriptWithGemini({
+      name: "Seca Tênis Elétrico Portátil Elimina Odores",
+      categoryName: "Casa",
+      formatType: "shorts_30",
+      style: "demonstracao",
+    });
+    const res15 = await generateProductScriptWithGemini({
+      name: "Seca Tênis Elétrico Portátil Elimina Odores",
+      categoryName: "Casa",
+      formatType: "shorts_15",
+      style: "oferta",
+    });
+
+    for (const res of [res30, res15]) {
+      expect(res.blocks.hook.toLowerCase()).not.toMatch(/^(fala pessoal|oi gente|se você acompanha|hoje eu vou)/);
+      expect(res.blocks.closing.toLowerCase()).toContain("inscreve");
+      expect(res.caption.toLowerCase()).toContain("inscreve");
+    }
+  });
 });

@@ -130,13 +130,169 @@ function formatBRLShort(price: number): string {
   return `R$ ${price.toFixed(2).replace(".", ",")}`;
 }
 
+const TRAILING_TITLE_CONNECTORS_RE =
+  /\s+(?:de|da|do|das|dos|em|na|no|nas|nos|para|com|que|e|a|o|um|uma|por|sem)$/iu;
+
+const LOWERCASE_TITLE_WORDS = new Set([
+  "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos", "para", "com", "e", "a", "o", "por", "sem",
+]);
+
 function truncateAtWordBoundary(text: string, maxLen: number): string {
   const trimmed = text.trim();
   if (trimmed.length <= maxLen) return trimmed;
   const sliced = trimmed.slice(0, maxLen);
   const lastSpace = sliced.lastIndexOf(" ");
-  const cut = lastSpace >= Math.floor(maxLen * 0.5) ? sliced.slice(0, lastSpace) : sliced;
-  return cut.replace(/[\s&,\-–—:]+$/u, "").trim();
+  let cut = lastSpace >= Math.floor(maxLen * 0.45) ? sliced.slice(0, lastSpace) : sliced;
+  cut = cut.replace(/[\s&,\-–—:]+$/u, "").trim();
+  while (TRAILING_TITLE_CONNECTORS_RE.test(cut)) {
+    const stripped = cut.replace(TRAILING_TITLE_CONNECTORS_RE, "").trim();
+    if (stripped.length < 4) break;
+    cut = stripped;
+  }
+  return cut;
+}
+
+function formatThemeCase(raw: string): string {
+  const trimmed = raw.replace(/\s+/g, " ").trim();
+  if (!trimmed) return "";
+  // Só aplica Title Case quando o usuário digitou tudo em minúsculas ou tudo em maiúsculas
+  const isAllLower = trimmed === trimmed.toLowerCase();
+  const isAllUpper = trimmed === trimmed.toUpperCase() && /[A-ZÀ-Ú]/.test(trimmed);
+  if (!isAllLower && !isAllUpper) return trimmed;
+
+  return trimmed
+    .toLowerCase()
+    .split(" ")
+    .map((word, idx) => {
+      if (!word) return "";
+      if (idx > 0 && LOWERCASE_TITLE_WORDS.has(word)) return word;
+      if (/^(led|usb|rgb|tv|pet)$/i.test(word)) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
+
+function stripRedundantThemeDecorators(raw?: string | null): string {
+  return String(raw || "")
+    .replace(/^\s*top\s+\d+\s+/i, "")
+    .replace(/^\s*\d+\s+(?:melhores\s+|super\s+)?(?:achadinhos|ofertas)\s*(?:imperd[ií]veis\s*|virais\s*)?(?:de|da|do|em)?\s*/i, "")
+    .replace(/^(?:achadinhos|ofertas)(?:\s+(?:imperd[ií]veis|virais|rel[aâ]mpago))?(?:\s+(?:de|da|do|na|em)\s+)?/i, "")
+    .replace(/\s+(?:da|na)\s+shopee\s*(?:que\s+valem\s+a\s+pena|que\s+facilitam.*)?$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export type YouTubeTitleVariant = "default" | "flash" | "most_clicked" | "search" | "category";
+
+/**
+ * Gera um título completo, claro e direto para YouTube (padrão <= 60 caracteres),
+ * evitando cortes no meio de palavras/frases no feed ou no nome do arquivo MP4.
+ */
+export function buildCleanYouTubeTitle(params: {
+  count?: number;
+  theme?: string | null;
+  variant?: YouTubeTitleVariant;
+  periodLabel?: string;
+  maxLength?: number;
+}): string {
+  const count = Math.max(1, Math.round(Number(params.count) || DEFAULT_VIDEO_PRODUCTS));
+  const maxLength = Math.max(32, Math.round(Number(params.maxLength) || 60));
+  const variant = params.variant || "default";
+  const noun = count === 1 ? "Achadinho" : "Achadinhos";
+  const melhorNoun = count === 1 ? "Melhor" : "Melhores";
+  const ofertaNoun = count === 1 ? "Oferta" : "Ofertas";
+
+  if (variant === "most_clicked") {
+    const period = (params.periodLabel || "").replace(/\s+/g, " ").trim();
+    const candidates = [
+      period ? `Top ${count} Achadinhos Mais Clicados da Shopee ${period}` : "",
+      `Top ${count} Achadinhos Mais Clicados da Shopee`,
+      `Top ${count} Mais Clicados da Shopee`,
+    ].filter(Boolean);
+    const hit = candidates.find((c) => c.length <= maxLength);
+    return hit || truncateAtWordBoundary(candidates[candidates.length - 1], maxLength);
+  }
+
+  const rawCleaned = formatThemeCase(stripRedundantThemeDecorators(params.theme));
+  const isGeneric = !rawCleaned || /^(shopee|achadinhos|ofertas|destaque)$/i.test(rawCleaned);
+
+  if (isGeneric) {
+    const genericCandidates =
+      variant === "flash"
+        ? [
+            `${count} ${ofertaNoun} Relâmpago da Shopee Hoje`,
+            `Top ${count} ${ofertaNoun} da Shopee`,
+          ]
+        : [
+            `${count} ${melhorNoun} ${noun} da Shopee que Valem a Pena`,
+            `${count} ${noun} da Shopee que Valem a Pena`,
+            `Top ${count} ${noun} da Shopee`,
+          ];
+    const hit = genericCandidates.find((c) => c.length <= maxLength);
+    return hit || truncateAtWordBoundary(genericCandidates[genericCandidates.length - 1], maxLength);
+  }
+
+  const candidates: string[] =
+    variant === "flash"
+      ? [
+          `${count} ${ofertaNoun} Relâmpago de ${rawCleaned} na Shopee`,
+          `${count} ${ofertaNoun} de ${rawCleaned} na Shopee`,
+          `Top ${count} ${ofertaNoun} ${rawCleaned} Shopee`,
+        ]
+      : variant === "search"
+        ? [
+            `${count} ${noun} de ${rawCleaned} da Shopee que Valem a Pena`,
+            `${count} ${melhorNoun} ${rawCleaned} da Shopee que Valem a Pena`,
+            `${count} ${noun} de ${rawCleaned} na Shopee`,
+            `Top ${count} ${rawCleaned} da Shopee`,
+          ]
+        : [
+            `${count} ${noun} de ${rawCleaned} da Shopee que Valem a Pena`,
+            `${count} ${melhorNoun} ${noun} de ${rawCleaned} na Shopee`,
+            `${count} ${noun} de ${rawCleaned} na Shopee`,
+            `Top ${count} ${rawCleaned} da Shopee`,
+          ];
+
+  const fit = candidates.find((c) => c.length <= maxLength);
+  if (fit) return fit;
+
+  const prefix = variant === "flash" ? `Top ${count} ${ofertaNoun} de ` : `Top ${count} `;
+  const suffix = " da Shopee";
+  const maxThemeLen = Math.max(10, maxLength - prefix.length - suffix.length);
+  const compactTheme = truncateAtWordBoundary(rawCleaned, maxThemeLen);
+  return `${prefix}${compactTheme}${suffix}`;
+}
+
+const TRAILING_SLUG_CONNECTORS_RE =
+  /-(?:de|da|do|das|dos|em|na|no|nas|nos|para|com|que|e|a|o|um|uma|por|sem)$/;
+
+/**
+ * Gera um slug de arquivo de vídeo seguro sem cortar palavras pela metade
+ * nem terminar com conectivos soltos (evita títulos truncados ao subir no YouTube).
+ */
+export function buildSafeVideoSlug(rawTitle: string, maxLength = 60): string {
+  const normalized = String(rawTitle || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  if (!normalized) return "";
+  if (normalized.length <= maxLength) return normalized;
+
+  const windowSlice = normalized.slice(0, maxLength + 1);
+  const lastDash = windowSlice.lastIndexOf("-");
+  let slug = lastDash >= Math.floor(maxLength * 0.4) ? windowSlice.slice(0, lastDash) : normalized.slice(0, maxLength);
+  slug = slug.replace(/-+$/, "");
+
+  while (TRAILING_SLUG_CONNECTORS_RE.test(slug)) {
+    const stripped = slug.replace(TRAILING_SLUG_CONNECTORS_RE, "");
+    if (stripped.length < 8) break;
+    slug = stripped;
+  }
+
+  return slug;
 }
 
 export function generateHighCtrTitles(params: {
@@ -144,13 +300,9 @@ export function generateHighCtrTitles(params: {
   products: Array<{ name: string; price?: number | null }>;
 }): string[] {
   const count = params.products.length || DEFAULT_VIDEO_PRODUCTS;
-  const rawTheme = (params.theme || "")
-    .replace(/^\d+\s+(melhores\s+|super\s+)?(achadinhos|ofertas)\s*(virais\s*)?(de|da|do)?\s*/i, "")
-    .replace(/^(achadinhos|ofertas)(\s+virais)?(\s+(de|da|do|na)\s+)?/i, "")
-    .replace(/\b(da|na)\s+shopee$/i, "")
-    .trim();
+  const rawTheme = stripRedundantThemeDecorators(params.theme);
 
-  const cleanTheme = truncateAtWordBoundary(rawTheme, 38);
+  const cleanTheme = truncateAtWordBoundary(rawTheme, 34);
   const isGenericShopee = !cleanTheme || /^shopee$/i.test(cleanTheme);
 
   const minPrice = [...params.products]
@@ -158,18 +310,17 @@ export function generateHighCtrTitles(params: {
     .filter((n) => Number.isFinite(n) && n > 0)
     .sort((a, b) => a - b)[0];
 
-  const priceHook = minPrice ? `A Partir de ${formatBRLShort(minPrice)}` : "Preços Que Surpreendem";
+  const priceHook = minPrice ? `A Partir de ${formatBRLShort(minPrice)}` : "Ofertas Reais";
   const noun = count === 1 ? "Achadinho" : "Achadinhos";
   const viralNoun = count === 1 ? "Achadinho Viral" : "Achadinhos Virais";
   const themePhrase = isGenericShopee ? "" : ` de ${cleanTheme}`;
-  const surpriseHook = count === 1 ? "Você Precisa Ver!" : `O #${count} Surpreende!`;
   const verbParecem = count === 1 ? "Que Parece Caro" : "Que Parecem Caros";
-  const verbFacilitam = count === 1 ? "Que Facilita Muito a Vida!" : "Que Facilitam Muito a Vida!";
+  const verbFacilitam = count === 1 ? "Que Facilita a Vida!" : "Que Facilitam a Vida!";
   const maisVendidos = count === 1 ? "Mais Vendido" : "Mais Vendidos";
 
   return [
-    `${count} ${noun}${themePhrase} na Shopee ${verbParecem} (${priceHook} — ${surpriseHook})`,
-    `TOP ${count} ${noun}${themePhrase} ${maisVendidos} da Shopee (Com Vídeos Reais • ${priceHook})`,
+    `${count} ${noun}${themePhrase} na Shopee ${verbParecem} (${priceHook})`,
+    `TOP ${count} ${noun}${themePhrase} ${maisVendidos} da Shopee (${priceHook})`,
     `Vale a Pena? ${count} ${viralNoun}${themePhrase} na Shopee ${verbFacilitam}`,
   ];
 }

@@ -5,7 +5,7 @@
  */
 
 const SHOT_PRESETS = [
-  { name: 'focus_action', zoom: 1.12, cx: 0.50, cy: 0.50, speed: 1.05 },
+  { name: 'focus_action', zoom: 1.18, cx: 0.50, cy: 0.50, speed: 1.10 },
   { name: 'product_closeup', zoom: 1.26, cx: 0.50, cy: 0.52, speed: 0.96 },
   { name: 'detail_upper', zoom: 1.20, cx: 0.50, cy: 0.40, speed: 1.04 },
   { name: 'detail_lower', zoom: 1.24, cx: 0.50, cy: 0.58, speed: 0.97 },
@@ -103,8 +103,8 @@ export function buildShortsCutPlan({
 
   const avgCut = (minCutSec + maxCutSec) / 2;
   const maxReadable = Math.max(0.8, usableSpan - 0.1);
-  const safeAvgOutPerCut = Math.min(avgCut, maxReadable * 0.92);
-  const minNeededCuts = Math.ceil((outDur + 0.5) / Math.max(0.75, safeAvgOutPerCut));
+  const safeAvgOutPerCut = Math.min(avgCut, (maxReadable / 1.10) * 0.95);
+  const minNeededCuts = Math.ceil((outDur + 1.0) / Math.max(0.75, safeAvgOutPerCut));
   const cutCount = Math.max(3, Math.min(18, Math.max(Math.round(outDur / avgCut), minNeededCuts)));
 
   const segments = [];
@@ -116,10 +116,13 @@ export function buildShortsCutPlan({
     const remaining = outDur - accumulatedOut;
     const isLast = i === cutCount - 1;
 
+    // Primeiro corte ágil (~1.5s) cria troca visual imediata antes de 2s para segurar retenção
     // Pequena folga de +0.15s no último corte garante duração suficiente antes do trim final
     const desiredOut = isLast
       ? Math.max(1.2, remaining + 0.15)
-      : Math.max(Math.min(minCutSec, safeAvgOutPerCut), Math.min(maxCutSec, remaining / (cutCount - i)));
+      : i === 0
+        ? Math.min(1.5, safeAvgOutPerCut)
+        : Math.max(Math.min(minCutSec, safeAvgOutPerCut), Math.min(maxCutSec, remaining / (cutCount - i)));
     const speed = preset.speed;
 
     // Quanto tempo precisamos ler da fonte para gerar desiredOut após aplicar speed

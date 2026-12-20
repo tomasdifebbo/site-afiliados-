@@ -100,7 +100,7 @@ ESTILO DE FALA OBRIGATÓRIO (100% HUMANO E CONVERSACIONAL):
 - ZERO linguagem robótica, formal ou de jornal. Ritmo ágil, natural e envolvente para máxima retenção no YouTube.
 - PRÉ-ANÁLISE REAL: explique claramente para que serve cada item na vida real e qual dor resolve, usando APENAS fatos visíveis no nome/dados reais enviados (NUNCA invente vendas, notas ou funções que não estão nos dados).
 - GANCHO DE RETENÇÃO NOS PRIMEIROS 3 SEGUNDOS: abra destacando imediatamente O QUE A PESSOA VAI GANHAR ao assistir (economia real a partir de ${minPriceFormatted} e modelos variados de "${theme}"), gerando curiosidade pro final da lista (#${products.length}).
-- QUEBRA DE PADRÃO MID-ROLL: ${midRollPos > 0 ? `No item número ${midRollPos} (metade da lista), inclua uma frase rápida convidando quem tá assistindo a comentar qual desses ${midRollPos} primeiros mais curtiu até agora!` : "Mantenha o ritmo ágil e envolvente em todos os itens."}
+- QUEBRA DE PADRÃO MID-ROLL: ${midRollPos > 0 ? `No item número ${midRollPos} (metade da lista), inclua uma chamada rápida e natural para inscrição junto com a pergunta de engajamento (ex.: "Quer ver mais achadinhos todo dia? Já se inscreve no canal e comenta qual desses ${midRollPos} primeiros você mais curtiu!").` : "Mantenha o ritmo ágil e inclua uma chamada rápida e natural para inscrição no canal."}
 - LIMPEZA ABSOLUTA DE ÁUDIO: O campo "narration" vai direto pra voz humana Gemini 3.8 TTS. NUNCA escreva rubricas, colchetes [], parênteses () ou "locutor:". Coloque APENAS a fala pura que sai da boca do apresentador!
 
 REGRAS ESTRITAS ANTI-REPETIÇÃO (CRÍTICO):
@@ -646,7 +646,7 @@ function buildSmartFallbackScript({
     const salesNote = p.sales && p.sales > 0 ? ` ${formatVariedSalesNote(p.sales, i)}` : "";
     const champTag = isChamp ? " Esse é o destaque com maior saída da lista." : "";
     const midRollLine = pos === midPos
-      ? ` Aproveita que chegamos na metade e comenta qual desses ${midPos} primeiros você mais curtiu.`
+      ? ` Aproveita que chegamos na metade: quer ver mais achadinhos todo dia? Já se inscreve no canal e comenta qual desses ${midPos} primeiros você mais curtiu.`
       : "";
 
     let closer = "";

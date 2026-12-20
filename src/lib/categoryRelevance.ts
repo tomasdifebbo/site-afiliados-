@@ -94,6 +94,12 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
     exclude:
       /\b(roupa(s)?|vestido|maquiagem|batom|skincare|manicure|pedicure|cuticula(s)?|unha(s)?|sobrancelha|cabelo(s)?|pente(s)?|penteado(s)?|tranca(s)?|bico\s*de\s*pato|cabeleireir[oa]|salao\s*de\s*beleza|barbeiro|calos|pele\s*morta|pe\s*rasp|lixa\s*de\s*pe|cravo(s)?|nariz|nasal|facial|espinha(s)?|costura|croche|trico|confeitaria|bolo|biscoito|biscuit|argila|micanga(s)?|calcinha(s)?|cueca(s)?|tanga|brinquedo(s)?|infantil|crianca(s)?|pet(s)?|gato(s)?|cachorro(s)?|cozinha|panela|frigideira|body\s*bebe|macacao\s*bebe)\b/,
   },
+  techzone: {
+    include:
+      /\b(bomba\s*(de\s*)?ar|inflador|ventilador\s*(de\s*)?pescoco|fechadura\s*digital|biometrica|torneira\s*articulada|giratoria|lanterna\s*led|solar|tatica|projetor|aspirador\s*portatil|luminaria\s*(led|sensor)|painel\s*led|churrasqueira\s*portatil|camping|barraca|calibrador|power\s*bank|gadget|inteligente|portatil|recarregavel|automatic[oa]|multifuncional|canivete|soprador|escova\s*eletrica|roteador\s*mesh|aquecedor|banheira\s*dobravel|toalha\s*gelada|colete\s*refrigerado|chuveiro\s*portatil|estilingue|capacete|drone|camera|smart)\b/,
+    exclude:
+      /\b(calcinha(s)?|cueca(s)?|tanga|lingerie|vestido|batom|maquiagem|fralda(s)?|body\s*bebe|macacao\s*bebe)\b/,
+  },
 };
 
 CATEGORY_RULES.organizacao = CATEGORY_RULES.casa;
@@ -227,6 +233,10 @@ export function filterProductsForCategory<T extends ProductLike>(
 
 const QUERY_CATEGORY_DETECTORS: ReadonlyArray<{ category: string; pattern: RegExp }> = [
   {
+    category: "techzone",
+    pattern: /\b(techzone|tech\s*zone|invencoes|invencao|gadgets\s*inteligentes)\b/,
+  },
+  {
     category: "ferramentas",
     pattern:
       /\b(ferramenta(s)?|furadeira|parafusadeira|esmerilhadeira|serra|lixadeira|martelete|chave\s*(catraca|de\s*fenda|inglesa|combinada)|alicate|maleta\s*ferramenta|multimetro|solda|inversora|automotiv[oa])\b/,
@@ -356,6 +366,15 @@ const BROAD_NICHE_EXPANSIONS: Record<string, { trigger: RegExp; queries: string[
   pets: {
     trigger: /\b(pet(s)?|cachorro(s)?|gato(s)?)\b/,
     queries: ["acessorios pet", "bebedouro pet", "arranhador gato", "brinquedo cachorro"],
+  },
+  techzone: {
+    trigger: /\b(techzone|tech\s*zone|invencoes|invencao|gadgets\s*inteligentes)\b/,
+    queries: [
+      "mini bomba de ar portatil",
+      "ventilador pescoco portatil",
+      "fechadura digital biometrica",
+      "lanterna led camping solar",
+    ],
   },
 };
 

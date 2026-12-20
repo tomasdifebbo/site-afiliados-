@@ -11,6 +11,7 @@ import {
   formatCleanProductTitle,
   SearchProductGroup,
 } from "@/lib/searchRelevance";
+import { buildSearchProductDetailHref } from "@/lib/liveProductSlug";
 
 interface LiveShopeeProduct {
   id: string;
@@ -396,6 +397,7 @@ export default function SearchContent() {
               <div className="product-grid">
                 {visibleProducts.map((item) => {
                   const salesStr = item.sales >= 1000 ? `${(item.sales / 1000).toFixed(1)} mil` : String(item.sales);
+                  const detailHref = buildSearchProductDetailHref(item, q);
                   return (
                     <div
                       key={item.id}
@@ -410,12 +412,23 @@ export default function SearchContent() {
                         boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
                       }}
                     >
-                      {/* Foto do Produto (limpa, sem excesso de selos) */}
-                      <div style={{ position: "relative", width: "100%", aspectRatio: "1/1", backgroundColor: "#f8fafc", overflow: "hidden" }}>
+                      {/* Foto do Produto clicável para abrir os detalhes */}
+                      <a
+                        href={detailHref}
+                        aria-label={`Ver detalhes de ${item.displayName}`}
+                        style={{
+                          display: "block",
+                          position: "relative",
+                          width: "100%",
+                          aspectRatio: "1/1",
+                          backgroundColor: "#f8fafc",
+                          overflow: "hidden",
+                        }}
+                      >
                         <img
                           src={item.imageUrl}
                           alt={item.name}
-                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", transition: "transform 0.3s ease" }}
                           loading="lazy"
                         />
 
@@ -424,7 +437,7 @@ export default function SearchContent() {
                             -{item.discountRate}%
                           </span>
                         )}
-                      </div>
+                      </a>
 
                       {/* Detalhes */}
                       <div className="product-card-body" style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
@@ -448,25 +461,31 @@ export default function SearchContent() {
                             {item.sales > 0 && <span>• {salesStr} vendidos</span>}
                           </div>
 
-                          {/* Nome padronizado em até 2 linhas */}
-                          <h3
-                            className="product-card-title"
-                            title={item.name}
-                            style={{
-                              fontSize: "0.82rem",
-                              fontWeight: 700,
-                              lineHeight: 1.4,
-                              minHeight: "2.8em",
-                              color: "#1e293b",
-                              display: "-webkit-box",
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                              marginBottom: "6px",
-                            }}
+                          {/* Nome padronizado clicável em até 2 linhas */}
+                          <a
+                            href={detailHref}
+                            style={{ textDecoration: "none", color: "inherit", display: "block" }}
                           >
-                            {item.displayName}
-                          </h3>
+                            <h3
+                              className="product-card-title"
+                              title={item.name}
+                              style={{
+                                fontSize: "0.82rem",
+                                fontWeight: 700,
+                                lineHeight: 1.4,
+                                minHeight: "2.8em",
+                                color: "#1e293b",
+                                display: "-webkit-box",
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                                marginBottom: "6px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {item.displayName}
+                            </h3>
+                          </a>
 
                           {item._cond.label && (
                             <div
@@ -548,6 +567,25 @@ export default function SearchContent() {
                       </a>
                     </div>
                     )}
+
+                    <a
+                      href={detailHref}
+                      style={{
+                        display: "block",
+                        textAlign: "center",
+                        marginTop: "8px",
+                        padding: "5px 8px",
+                        borderRadius: "8px",
+                        backgroundColor: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        fontSize: "0.74rem",
+                        fontWeight: 700,
+                        color: "#475569",
+                        textDecoration: "none",
+                      }}
+                    >
+                      Ver detalhes do produto
+                    </a>
                   </div>
                 </div>
               );

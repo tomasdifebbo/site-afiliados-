@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { ShoppingBag, CheckCircle2, ArrowLeft, Star, Flame, ShieldCheck } from "lucide-react";
@@ -5,16 +6,107 @@ import { Metadata } from "next";
 import PriceCompare from "@/components/PriceCompare";
 import ShareButton from "@/components/ShareButton";
 import { detectProductCondition } from "@/lib/productCondition";
+import { searchProductOffers } from "@/lib/shopee";
+import { extractShopeeItemIdFromSlug } from "@/lib/liveProductSlug";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://achadinhosdodia.com.br").replace(
   /\/$/,
   ""
 );
 
+interface ResolvedProductDetail {
+  name: string;
+  slug: string;
+  description: string;
+  price: number | null;
+  discountRate: number | null;
+  imageUrl: string;
+  affiliateLink: string;
+  sales: number | null;
+  ratingStar: number | null;
+  priceUpdatedAt: Date | null;
+  mlPrice: number | null;
+  mlTitle: string | null;
+  mlMatchScore: number | null;
+  mlAffiliateLink: string | null;
+  mlCheckedAt: Date | null;
+  mlLink: string | null;
+  category: { name: string };
+  isLive: boolean;
+}
+
+const resolveProductDetail = cache(async (rawSlug: string): Promise<ResolvedProductDetail | null> => {
+  const slug = String(rawSlug || "").trim();
+  if (!slug) return null;
+
+  const dbBySlug = await prisma.product.findUnique({
+    where: { slug },
+    include: { category: true },
+  });
+  if (dbBySlug) {
+    return { ...dbBySlug, isLive: false };
+  }
+
+  const itemId = extractShopeeItemIdFromSlug(slug);
+  if (!itemId) return null;
+
+  const dbByItemId = await prisma.product.findUnique({
+    where: { itemId },
+    include: { category: true },
+  });
+  if (dbByItemId) {
+    return { ...dbByItemId, isLive: false };
+  }
+
+  try {
+    const res = await searchProductOffers({ itemId, limit: 1 });
+    const node = res.nodes?.[0];
+    if (!node) return null;
+
+    const parsedPrice = parseFloat(node.priceMin || node.price);
+    const price = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null;
+    const discountRate =
+      node.priceDiscountRate && node.priceDiscountRate > 0
+        ? Math.min(99, Math.round(node.priceDiscountRate))
+        : null;
+    const parsedRating = parseFloat(node.ratingStar);
+    const ratingStar = Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : null;
+    const sales = typeof node.sales === "number" && node.sales > 0 ? node.sales : null;
+
+    const facts: string[] = [];
+    if (node.shopName) facts.push(`Vendido por ${node.shopName} na Shopee.`);
+    if (ratingStar) facts.push(`Avaliação ${ratingStar.toFixed(1)} de 5 estrelas.`);
+    if (sales) facts.push(`${sales.toLocaleString("pt-BR")} unidades vendidas registradas.`);
+
+    return {
+      name: node.productName,
+      slug,
+      description: `${node.productName}. ${facts.join(" ") || "Oferta verificada em tempo real via Shopee Open API."}`.trim(),
+      price,
+      discountRate,
+      imageUrl: node.imageUrl,
+      affiliateLink: node.offerLink || node.productLink,
+      sales,
+      ratingStar,
+      priceUpdatedAt: new Date(),
+      mlPrice: null,
+      mlTitle: null,
+      mlMatchScore: null,
+      mlAffiliateLink: null,
+      mlCheckedAt: null,
+      mlLink: null,
+      category: { name: node.shopName || "Achadinhos Shopee" },
+      isLive: true,
+    };
+  } catch {
+    return null;
+  }
+});
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const product = await prisma.product.findUnique({ where: { slug }, include: { category: true } });
-  
+  const product = await resolveProductDetail(slug);
+
   if (!product) return { title: "Produto não encontrado" };
 
   return {
@@ -26,15 +118,21 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   };
 }
 
-export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
-
-  const product = await prisma.product.findUnique({
-    where: { slug },
-    include: { category: true }
-  });
+export default async function ProductPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ q?: string }>;
+}) {
+  const [{ slug }, { q }] = await Promise.all([params, searchParams]);
+  const product = await resolveProductDetail(slug);
 
   if (!product) notFound();
+
+  const backQuery = typeof q === "string" ? q.trim() : "";
+  const backHref = backQuery ? `/busca?q=${encodeURIComponent(backQuery)}` : "/";
+  const backLabel = backQuery ? `Voltar para "${backQuery}"` : "Voltar para o Início";
 
   const productUrl = `${SITE_URL}/produto/${encodeURIComponent(product.slug)}`;
   const productJsonLd: Record<string, unknown> = {
@@ -72,8 +170,8 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           __html: JSON.stringify(productJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <a href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'hsl(var(--muted-foreground))', marginBottom: '2rem', fontWeight: 500 }}>
-        <ArrowLeft size={18} /> Voltar para o Início
+      <a href={backHref} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'hsl(var(--muted-foreground))', marginBottom: '2rem', fontWeight: 500 }}>
+        <ArrowLeft size={18} /> {backLabel}
       </a>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2.5rem' }}>
@@ -170,12 +268,19 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
                 mlAffiliateLink={product.mlAffiliateLink ?? null}
                 mlCheckedAt={product.mlCheckedAt ? product.mlCheckedAt.toISOString() : null}
                 mlDirectUrl={product.mlLink || undefined}
+                shopeeDirectUrl={product.isLive ? product.affiliateLink : undefined}
                 productName={product.name}
                 size="large"
               />
             </div>
           ) : (
-          <a href={`/go/${product.slug}?origin=product_page`} target="_blank" className="btn btn-primary" style={{ width: '100%', padding: '1.4rem', fontSize: '1.15rem', marginBottom: '0.8rem', gap: '12px' }}>
+          <a
+            href={product.isLive ? product.affiliateLink : `/go/${product.slug}?origin=product_page`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-primary"
+            style={{ width: '100%', padding: '1.4rem', fontSize: '1.15rem', marginBottom: '0.8rem', gap: '12px' }}
+          >
             Ver Oferta na Shopee <ShoppingBag size={22} />
           </a>
           )}

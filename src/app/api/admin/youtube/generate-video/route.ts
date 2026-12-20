@@ -5,6 +5,7 @@ import { spawn } from "child_process";
 import { writeFileSync, unlinkSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { join, basename } from "path";
 import {
+  buildSafeVideoSlug,
   clampVideoProductCount,
   DEFAULT_SITE_URL,
   resolveVoiceId,
@@ -103,13 +104,7 @@ export async function POST(req: NextRequest) {
     let slug = "achadinhos-" + Date.now();
 
     if (clientTheme) {
-      const clean = String(clientTheme)
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 60);
+      const clean = buildSafeVideoSlug(String(clientTheme), 60);
       if (clean) slug = clean;
     }
 

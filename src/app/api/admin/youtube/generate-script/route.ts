@@ -5,12 +5,14 @@ import { searchProductOffers } from "@/lib/shopee";
 import { identifyProductsFromYouTubeVideo } from "@/lib/youtubeBlogSync";
 import { generateTechZoneScriptWithGemini } from "@/lib/geminiTechZoneScript";
 import {
+  buildCleanYouTubeTitle,
   clampVideoProductCount,
   DEFAULT_SITE_URL,
   generateHighCtrTitles,
   generatePinnedComment,
 } from "@/lib/youtubeVideoConfig";
 import { getMostClickedProducts, normalizeClickDays } from "@/lib/mostClickedProducts";
+import { getTechZoneShopeeProducts } from "@/lib/techzoneProducts";
 import {
   deduplicateProductsByTitle,
   filterProductsForCategory,
@@ -75,6 +77,12 @@ export const GENRE_CONFIGS: Record<string, { label: string; theme: string; keywo
     keywords: "fitness treino academia saude",
     categoryKeywords: ["fitness", "saude", "esporte"],
   },
+  techzone: {
+    label: "Produtos TechZone — Invenções & Gadgets Virais",
+    theme: "Invenções e Gadgets Incríveis Estilo TechZone",
+    keywords: "mini bomba de ar portatil",
+    categoryKeywords: ["gadget", "tecnologia", "eletronico", "casa"],
+  },
 };
 
 export async function POST(req: NextRequest) {
@@ -123,7 +131,11 @@ export async function POST(req: NextRequest) {
         padToLimit: true,
       });
       theme = `Achadinhos Mais Clicados ${periodLabel}`;
-      title = `Top ${clickedData.products.length} Achadinhos Mais Clicados da Shopee ${periodLabel} Que Todo Mundo Está Procurando`;
+      title = buildCleanYouTubeTitle({
+        count: clickedData.products.length,
+        variant: "most_clicked",
+        periodLabel,
+      });
       products = clickedData.products;
     } else if (youtubeUrl) {
       const ytData = await identifyProductsFromYouTubeVideo(youtubeUrl);
@@ -149,7 +161,11 @@ export async function POST(req: NextRequest) {
       const category = await prisma.category.findUnique({ where: { id: categoryId } });
       if (!category) return NextResponse.json({ error: "Categoria não encontrada" }, { status: 404 });
       theme = category.name;
-      title = `${targetCount} Achadinhos da Shopee — ${category.name}`;
+      title = buildCleanYouTubeTitle({
+        count: targetCount,
+        theme: category.name,
+        variant: "category",
+      });
       const catProducts = await prisma.product.findMany({
         where: { categoryId, ratingStar: { gte: 4 }, price: { gt: 0 } },
         include: { category: true },
@@ -169,13 +185,25 @@ export async function POST(req: NextRequest) {
       // 🚀 FONTE AUTOMÁTICA OU OFERTAS RELÂMPAGO INTEGRADA COM BUSCA AO VIVO NA SHOPEE
       // Garante produtos em tempo real do MESMO GÊNERO com links de afiliados oficiais
       if (flashDeals) {
-        title = `${targetCount} Super Ofertas Relâmpago da Shopee em ${genreConfig.label} com os Maiores Descontos`;
+        title = buildCleanYouTubeTitle({
+          count: targetCount,
+          theme: genreConfig.label,
+          variant: "flash",
+        });
         theme = `Ofertas Relâmpago — ${genreConfig.label}`;
       } else if (trimmedSearch) {
-        title = `${targetCount} Melhores Achadinhos de ${trimmedSearch} da Shopee que Valem a Pena`;
+        title = buildCleanYouTubeTitle({
+          count: targetCount,
+          theme: trimmedSearch,
+          variant: "search",
+        });
         theme = trimmedSearch;
       } else {
-        title = `${targetCount} Achadinhos Imperdíveis de ${genreConfig.label} da Shopee que Facilitam a Vida`;
+        title = buildCleanYouTubeTitle({
+          count: targetCount,
+          theme: genreConfig.label,
+          variant: "default",
+        });
         theme = genreConfig.theme;
       }
 
@@ -212,11 +240,32 @@ export async function POST(req: NextRequest) {
 
       // 1. Tenta buscar ao vivo na Shopee via Live Search API (com expansão inteligente e filtro estrito)
       try {
-        const searchQueriesToRun = trimmedSearch
-          ? getExpandedSearchQueriesForTerm(trimmedSearch, inferredCategory).slice(0, 4)
-          : selectedGenreKey === "ferramentas"
-          ? getExpandedSearchQueriesForTerm("furadeira parafusadeira", "ferramentas").slice(0, 4)
-          : [targetKeywords];
+        // Quando o gênero selecionado é "techzone" (sem busca manual), puxa direto os produtos reais localizados nos vídeos do @techzone3887!
+        if (!trimmedSearch && selectedGenreKey === "techzone") {
+          try {
+            const tz = await getTechZoneShopeeProducts({
+              maxVideos: 6,
+              maxProductsPerVideo: 4,
+            });
+            if (tz.nodes.length > 0) {
+              const mappedTz = tz.nodes.map(mapLiveNode);
+              products = selectDiverseProducts(deduplicateProductsByTitle(mappedTz), targetCount);
+            }
+          } catch (tzErr: any) {
+            console.warn("[generate-script] Falha ao buscar produtos do canal TechZone:", tzErr?.message);
+          }
+        }
+
+        const searchQueriesToRun =
+          products.length >= targetCount
+            ? []
+            : trimmedSearch
+            ? getExpandedSearchQueriesForTerm(trimmedSearch, inferredCategory).slice(0, 4)
+            : selectedGenreKey === "ferramentas"
+            ? getExpandedSearchQueriesForTerm("furadeira parafusadeira", "ferramentas").slice(0, 4)
+            : selectedGenreKey === "techzone"
+            ? getExpandedSearchQueriesForTerm("produtos techzone", "techzone").slice(0, 4)
+            : [targetKeywords];
 
         const perQueryLimit =
           searchQueriesToRun.length > 1
@@ -277,11 +326,11 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const dedupedFiltered = deduplicateProductsByTitle(interleaved);
+        const dedupedFiltered = deduplicateProductsByTitle([...products, ...interleaved]);
         if (dedupedFiltered.length >= Math.min(3, targetCount)) {
           products = selectDiverseProducts(dedupedFiltered, targetCount);
         } else if (!trimmedSearch && rawFallbackPool.length >= Math.min(5, targetCount)) {
-          products = selectDiverseProducts(deduplicateProductsByTitle(rawFallbackPool), targetCount);
+          products = selectDiverseProducts(deduplicateProductsByTitle([...products, ...rawFallbackPool]), targetCount);
         }
       } catch (shopeeErr: any) {
         console.warn("Aviso: Live Shopee Search indisponível, usando banco local:", shopeeErr.message);
@@ -748,33 +797,39 @@ export function generateDescription({ title, products, siteUrl }: {
 // ─── Thumbnail Guide ─────────────────────────────────────────────────────────
 
 export function generateThumbnailGuide(products: any[]) {
-  const top3 = products.slice(0, 3).map((p) => p.name.split(" ").slice(0, 4).join(" "));
+  const heroPool = [...products].filter((p) => (p.price ?? 0) >= 12);
+  const heroProduct =
+    (heroPool.length > 0 ? heroPool : products)
+      .slice()
+      .sort((a, b) => (b.sales ?? 0) - (a.sales ?? 0))[0] || products[0];
+  const heroName = heroProduct?.name
+    ? heroProduct.name.split(" ").slice(0, 5).join(" ")
+    : "Produto principal da lista";
   const cheapest = [...products].sort((a, b) => (a.price ?? 99) - (b.price ?? 99))[0];
 
   return [
-    `🖼️ GUIA DE THUMBNAIL — CANVA`,
-    `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `🖼️ GUIA DE THUMBNAIL ALTO CONTRASTE — CANVA / YOUTUBE`,
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     ``,
-    `FUNDO:`,
-    `• Opção A: Laranja forte (#FF5722) — chamativo e direto`,
-    `• Opção B: Preto com elementos coloridos — aspecto premium`,
+    `FUNDO (ALTO CONTRASTE):`,
+    `• Metade esquerda: Preto profundo (#09090B) para o texto saltar no celular`,
+    `• Metade direita: Brilho radial quente (#FF5722 / #FACC15) atrás do produto`,
     ``,
-    `TEXTO PRINCIPAL (lado esquerdo):`,
-    `• "TOP ${products.length}" em fonte grande e bold`,
-    `• Subtítulo: "da Shopee" menor, logo abaixo`,
-    `• Fonte sugerida: Bebas Neue ou Anton (gratuitas no Canva)`,
+    `TEXTO PRINCIPAL (lado esquerdo — máx. 3 palavras gigantes):`,
+    `• "TOP ${products.length}" em amarelo vibrante (#FACC15) com contorno preto grosso`,
+    `• Palavra-chave do tema (1–2 palavras) em branco puro (#FFFFFF)`,
+    `• Fonte sugerida: Anton ou Bebas Neue (legível mesmo em miniatura pequena)`,
     ``,
-    `IMAGENS (lado direito — colagem):`,
-    ...top3.map((n, i) => `  ${i + 1}. ${n}`),
+    `PRODUTO PRINCIPAL EM DESTAQUE (lado direito — 1 foto gigante, sem colagem poluída):`,
+    `• Destaque único: ${heroName}`,
+    `• Use fundo claro/recorte limpo com borda amarela (#FACC15) para destacar o produto`,
     ``,
-    `DESTAQUE DE PREÇO:`,
-    cheapest?.price ? `• Badge com "a partir de ${fmt(cheapest.price)}" no canto inferior` : `• Badge com "preços imperdíveis"`,
+    `BADGE DE PREÇO (alto contraste):`,
+    cheapest?.price
+      ? `• Selo verde (#22C55E) ou amarelo (#FACC15) com texto preto: "A PARTIR DE ${fmt(cheapest.price)}"`
+      : `• Selo amarelo (#FACC15) com texto preto: "OFERTAS SHOPEE"`,
     ``,
-    `ELEMENTOS OPCIONAIS:`,
-    `• Emoji 🔥 ou 😱 no canto superior direito`,
-    `• Seta apontando para os produtos`,
-    ``,
-    `DICA: Use contraste alto. Fundo escuro + texto claro, ou fundo laranja + texto branco.`,
+    `DICA DE CTR: Evite colagens com vários itens pequenos ou frases longas. 1 produto grande + 2–3 palavras gigantes convertem muito mais cliques.`,
   ].join("\n");
 }
 
