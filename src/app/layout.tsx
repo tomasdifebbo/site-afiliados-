@@ -5,6 +5,7 @@ import PwaInstallPrompt, { InstallShortcutButton } from "@/components/PwaInstall
 import MobileBottomNav from "@/components/MobileBottomNav";
 import { UtmAttributionTracker } from "@/components/UtmAttributionTracker";
 import { FooterTrendingSearches } from "@/components/FooterTrendingSearches";
+import { Analytics } from "@vercel/analytics/next";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
@@ -213,6 +214,7 @@ export default function RootLayout({
         <MobileBottomNav />
         <PwaInstallPrompt />
         <UtmAttributionTracker />
+        <Analytics />
       </body>
     </html>
   );
